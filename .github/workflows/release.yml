@@ -1,0 +1,94 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  package:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Set up Rust
+        run: rustup toolchain install stable --profile minimal
+
+      - name: Validate release version
+        shell: bash
+        run: |
+          package=$(cargo +stable metadata --locked --no-deps --format-version 1 |
+            jq -ec '.packages[] | select(.name == "tatadot")')
+          version=$(jq -r '.version' <<< "$package")
+
+          if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ || "$GITHUB_REF_NAME" != "v$version" ]]; then
+            echo "::error::Expected a stable version tag matching Cargo.toml (v$version)."
+            exit 1
+          fi
+
+      - name: Test
+        run: cargo +stable test --locked
+
+      - name: Build Linux x86_64 archive
+        shell: bash
+        run: |
+          cargo +stable build --release --locked --bin tatadot
+          mkdir -p dist
+          archive="tatadot-${GITHUB_REF_NAME}-x86_64-unknown-linux-gnu.tar.gz"
+          tar -czf "dist/$archive" -C target/release tatadot
+          cp install.sh dist/
+          cd dist
+          sha256sum "$archive" install.sh > SHA256SUMS
+
+      - uses: actions/upload-artifact@v6
+        with:
+          name: release-assets
+          path: dist/
+          if-no-files-found: error
+
+  publish:
+    needs: package
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@v6
+        with:
+          name: release-assets
+          path: dist
+
+      - name: Verify release archive
+        working-directory: dist
+        run: sha256sum --check SHA256SUMS
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          assets=(dist/tatadot-*.tar.gz dist/install.sh dist/SHA256SUMS)
+          if draft=$(gh release view "$GITHUB_REF_NAME" --json isDraft --jq .isDraft); then
+            if [[ "$draft" == true ]]; then
+              gh release upload "$GITHUB_REF_NAME" "${assets[@]}" --clobber
+              gh release edit "$GITHUB_REF_NAME" --draft=false
+            else
+              echo "Release $GITHUB_REF_NAME is already published."
+            fi
+          else
+            gh release create "$GITHUB_REF_NAME" "${assets[@]}" \
+              --verify-tag --generate-notes --draft=false
+          fi
+
+          test "$(gh release view "$GITHUB_REF_NAME" --json isDraft --jq .isDraft)" = false

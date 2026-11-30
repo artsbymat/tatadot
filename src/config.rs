@@ -1,0 +1,359 @@
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
+
+use anyhow::{Context, Result, bail};
+use directories::BaseDirs;
+use serde::{Deserialize, Serialize};
+
+use crate::git;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Default)]
+pub struct Config {
+    #[serde(default)]
+    pub ui: UiConfig,
+    #[serde(default)]
+    pub repos: Vec<RepoEntry>,
+}
+
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct UiConfig {
+    #[serde(default = "default_show_hidden")]
+    pub show_hidden: bool,
+}
+
+fn default_show_hidden() -> bool {
+    true
+}
+
+impl Default for UiConfig {
+    fn default() -> Self {
+        Self {
+            show_hidden: default_show_hidden(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct RepoEntry {
+    pub name: String,
+    pub work_tree: PathBuf,
+    pub bare_repo: PathBuf,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_branch: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResolvedRepo {
+    pub name: String,
+    pub work_tree: PathBuf,
+    pub bare_repo: PathBuf,
+}
+
+impl Config {
+    pub fn config_path() -> Result<PathBuf> {
+        if let Ok(custom) = std::env::var("TATADOT_CONFIG")
+            && !custom.trim().is_empty()
+        {
+            return Ok(PathBuf::from(custom));
+        }
+        if let Ok(xdg) = std::env::var("XDG_CONFIG_HOME")
+            && !xdg.trim().is_empty()
+        {
+            return Ok(PathBuf::from(xdg).join("tatadot").join("config.toml"));
+        }
+        if let Some(base) = BaseDirs::new() {
+            return Ok(base.config_dir().join("tatadot").join("config.toml"));
+        }
+        bail!("Unable to determine config directory. Set XDG_CONFIG_HOME or TATADOT_CONFIG.")
+    }
+
+    pub fn load() -> Result<Self> {
+        let path = Self::config_path()?;
+        Self::load_from(&path)
+    }
+
+    pub fn load_from(path: &Path) -> Result<Self> {
+        if !path.exists() {
+            return Ok(Self::default());
+        }
+        let raw = fs::read_to_string(path)
+            .with_context(|| format!("Failed to read config file {}", path.display()))?;
+        let cfg: Config = toml::from_str(&raw)
+            .with_context(|| format!("Failed to parse config file {}", path.display()))?;
+        Ok(cfg)
+    }
+
+    pub fn save(&self) -> Result<PathBuf> {
+        let path = Self::config_path()?;
+        self.save_to(&path)?;
+        Ok(path)
+    }
+
+    pub fn save_to(&self, path: &Path) -> Result<()> {
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent).with_context(|| {
+                format!("Failed to create config directory {}", parent.display())
+            })?;
+        }
+        let serialized = toml::to_string_pretty(self).context("Failed to serialize config.toml")?;
+        fs::write(path, serialized)
+            .with_context(|| format!("Failed to write config file {}", path.display()))?;
+        Ok(())
+    }
+
+    pub fn derive_project_name(&self, work_tree: &Path, bare_repo: &Path) -> String {
+        let base = work_tree
+            .file_name()
+            .and_then(|s| s.to_str())
+            .filter(|s| !s.is_empty())
+            .unwrap_or("dotfiles")
+            .to_lowercase();
+        let slug = sanitize_project_slug(&base);
+        if !self.repos.iter().any(|r| {
+            r.name == slug && (r.work_tree != work_tree || r.bare_repo != bare_repo)
+        }) {
+            return slug;
+        }
+        for i in 2..1000 {
+            let candidate = format!("{slug}-{i}");
+            if !self.repos.iter().any(|r| r.name == candidate) {
+                return candidate;
+            }
+        }
+        format!("{slug}-repo")
+    }
+
+    pub fn upsert_repo(&mut self, entry: RepoEntry) -> RepoEntry {
+        if let Some(existing) = self.repos.iter_mut().find(|r| {
+            r.name == entry.name
+                || (r.work_tree == entry.work_tree && r.bare_repo == entry.bare_repo)
+        }) {
+            *existing = entry.clone();
+            return existing.clone();
+        }
+        self.repos.push(entry.clone());
+        entry
+    }
+
+    pub fn remove_repo(&mut self, name: &str) -> Option<RepoEntry> {
+        let pos = self.repos.iter().position(|r| r.name == name)?;
+        Some(self.repos.remove(pos))
+    }
+
+    /// Resolution order: `-p` alias -> `-r` override -> work-tree match in config -> `<work-tree>/.dotfiles`.
+    pub fn resolve_repo(
+        &self,
+        project: Option<&str>,
+        repo_override: Option<&Path>,
+        work_tree_arg: Option<&Path>,
+    ) -> Result<ResolvedRepo> {
+        if let Some(project_name) = project {
+            let entry = self
+                .repos
+                .iter()
+                .find(|r| r.name == project_name)
+                .ok_or_else(|| {
+                    anyhow::anyhow!(
+                        "Project '{}' is not registered in config.toml. Run `tatadot list` to see available projects.",
+                        project_name
+                    )
+                })?;
+            let bare_repo = match repo_override {
+                Some(r) => resolve_path_against(&entry.work_tree, r),
+                None => entry.bare_repo.clone(),
+            };
+            if !git::is_valid_bare_repo(&bare_repo) {
+                bail!(
+                    "Bare repository '{}' for project '{}' is missing or not a valid bare git repo.",
+                    bare_repo.display(),
+                    entry.name
+                );
+            }
+            return Ok(ResolvedRepo {
+                name: entry.name.clone(),
+                work_tree: entry.work_tree.clone(),
+                bare_repo,
+            });
+        }
+
+        let wt_raw = work_tree_arg.unwrap_or_else(|| Path::new("."));
+        let work_tree = fs::canonicalize(wt_raw).with_context(|| {
+            format!("Work-tree directory '{}' does not exist", wt_raw.display())
+        })?;
+        if !work_tree.is_dir() {
+            bail!("Work-tree '{}' is not a directory.", work_tree.display());
+        }
+
+        if let Some(repo_path) = repo_override {
+            let bare_repo = resolve_path_against(&work_tree, repo_path);
+            let bare_canonical = fs::canonicalize(&bare_repo).unwrap_or(bare_repo);
+            if !git::is_valid_bare_repo(&bare_canonical) {
+                bail!(
+                    "Bare repository '{}' does not exist or is not a valid git bare repository.",
+                    bare_canonical.display()
+                );
+            }
+            let name = self
+                .repos
+                .iter()
+                .find(|r| r.work_tree == work_tree && r.bare_repo == bare_canonical)
+                .map(|r| r.name.clone())
+                .unwrap_or_else(|| self.derive_project_name(&work_tree, &bare_canonical));
+            return Ok(ResolvedRepo {
+                name,
+                work_tree,
+                bare_repo: bare_canonical,
+            });
+        }
+
+        let matches: Vec<&RepoEntry> = self
+            .repos
+            .iter()
+            .filter(|r| r.work_tree == work_tree)
+            .collect();
+
+        if matches.len() == 1 {
+            let entry = matches[0];
+            if !git::is_valid_bare_repo(&entry.bare_repo) {
+                bail!(
+                    "Registered bare repository '{}' for project '{}' is missing or invalid.",
+                    entry.bare_repo.display(),
+                    entry.name
+                );
+            }
+            return Ok(ResolvedRepo {
+                name: entry.name.clone(),
+                work_tree: entry.work_tree.clone(),
+                bare_repo: entry.bare_repo.clone(),
+            });
+        }
+
+        if matches.len() > 1 {
+            let list = matches
+                .iter()
+                .map(|m| format!("  - {} ({})", m.name, m.bare_repo.display()))
+                .collect::<Vec<_>>()
+                .join("\n");
+            bail!(
+                "Multiple bare repositories are registered for work-tree '{}':\n{}\nSelect one with `tatadot -p <project>` or `tatadot -r <bare-repo>`.",
+                work_tree.display(),
+                list
+            );
+        }
+
+        let fallback = work_tree.join(".dotfiles");
+        if git::is_valid_bare_repo(&fallback) {
+            return Ok(ResolvedRepo {
+                name: self.derive_project_name(&work_tree, &fallback),
+                work_tree,
+                bare_repo: fallback,
+            });
+        }
+
+        bail!(
+            "No bare repository found for work-tree '{}'.\nSetup a new one with:\n  tatadot -r .dotfiles\nOr list registered projects with:\n  tatadot list",
+            work_tree.display()
+        )
+    }
+}
+
+pub fn resolve_path_against(base: &Path, path: &Path) -> PathBuf {
+    if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        base.join(path)
+    }
+}
+
+pub fn shorten_home(path: &Path) -> String {
+    static HOME: OnceLock<Option<PathBuf>> = OnceLock::new();
+    if let Some(home) = HOME
+        .get_or_init(|| BaseDirs::new().map(|b| b.home_dir().to_path_buf()))
+        .as_deref()
+    {
+        if path == home {
+            return "~".to_string();
+        }
+        if let Ok(rel) = path.strip_prefix(home) {
+            return format!("~/{}", rel.display());
+        }
+    }
+    path.display().to_string()
+}
+
+fn sanitize_project_slug(input: &str) -> String {
+    let mut out = String::new();
+    let mut last_dash = false;
+    for ch in input.chars() {
+        if ch.is_ascii_alphanumeric() {
+            out.push(ch.to_ascii_lowercase());
+            last_dash = false;
+        } else if !last_dash && !out.is_empty() {
+            out.push('-');
+            last_dash = true;
+        }
+    }
+    let trimmed = out.trim_matches('-').to_string();
+    if trimmed.is_empty() {
+        "dotfiles".to_string()
+    } else {
+        trimmed
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tempfile::tempdir;
+
+    #[test]
+    fn round_trips_multi_repo_config() {
+        let dir = tempdir().unwrap();
+        let cfg_path = dir.path().join("config.toml");
+
+        let mut cfg = Config::default();
+        cfg.upsert_repo(RepoEntry {
+            name: "home-dotfiles".into(),
+            work_tree: PathBuf::from("/home/user"),
+            bare_repo: PathBuf::from("/home/user/.dotfiles"),
+            default_branch: Some("cachyos-lenovo".into()),
+        });
+        cfg.upsert_repo(RepoEntry {
+            name: "nvim-config".into(),
+            work_tree: PathBuf::from("/home/user/.config/nvim"),
+            bare_repo: PathBuf::from("/home/user/repos/nvim.git"),
+            default_branch: Some("cachyos-lenovo".into()),
+        });
+
+        cfg.save_to(&cfg_path).unwrap();
+        let loaded = Config::load_from(&cfg_path).unwrap();
+        assert_eq!(loaded.repos.len(), 2);
+        assert!(loaded.ui.show_hidden);
+        assert_eq!(loaded.repos[0].name, "home-dotfiles");
+        assert_eq!(loaded.repos[1].name, "nvim-config");
+    }
+
+    #[test]
+    fn removes_only_target_repo() {
+        let mut cfg = Config::default();
+        cfg.upsert_repo(RepoEntry {
+            name: "a".into(),
+            work_tree: PathBuf::from("/tmp/a"),
+            bare_repo: PathBuf::from("/tmp/a/.dotfiles"),
+            default_branch: None,
+        });
+        cfg.upsert_repo(RepoEntry {
+            name: "b".into(),
+            work_tree: PathBuf::from("/tmp/b"),
+            bare_repo: PathBuf::from("/tmp/b/.dotfiles"),
+            default_branch: None,
+        });
+        let removed = cfg.remove_repo("a");
+        assert!(removed.is_some());
+        assert_eq!(cfg.repos.len(), 1);
+        assert_eq!(cfg.repos[0].name, "b");
+    }
+}

@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 876 256" role="img" aria-labelledby="title">
+  <title id="title">tatadot — File Diselipkan</title>
+  <g fill="#121212" transform="translate(10 25) scale(.8)"><path d="M24 91h30v82h148v-45h30v88h-30v-13H54v13H24Z"/><path transform="translate(-10 0)" fill-rule="evenodd" d="m74 63 55-32 48 13 39 68-85.42 49Zm51 46a14 14 0 1 0 28 0 14 14 0 1 0-28 0Z"/></g>
+  <g fill="#121212" fill-rule="evenodd" transform="translate(247 55) scale(1.2)">
+    <path transform="translate(0 0)" d="M18 9h17v21h23v15H35v28q0 10 10 10h13v16H42q-24 0-24-24V45H3V30h15Z"/>
+    <path transform="translate(66 0)" d="M33 28q12 0 20 8v-6h15v69H52v-7q-8 9-21 9C13 101 3 87 3 65c0-23 11-37 30-37Zm3 16c-10 0-16 8-16 21s6 20 16 20 16-7 16-20-6-21-16-21Z"/>
+    <path transform="translate(143 0)" d="M18 9h17v21h23v15H35v28q0 10 10 10h13v16H42q-24 0-24-24V45H3V30h15Z"/>
+    <path transform="translate(209 0)" d="M33 28q12 0 20 8v-6h15v69H52v-7q-8 9-21 9C13 101 3 87 3 65c0-23 11-37 30-37Zm3 16c-10 0-16 8-16 21s6 20 16 20 16-7 16-20-6-21-16-21Z"/>
+    <path transform="translate(286 0)" d="M52 8h16v91H52v-7q-8 9-21 9C13 101 3 87 3 65c0-23 11-37 30-37q12 0 19 8ZM36 44c-10 0-16 8-16 21s6 20 16 20 16-7 16-20-6-21-16-21Z"/>
+    <path transform="translate(363 0)" d="M35 28c21 0 33 14 33 37s-12 36-33 36S2 87 2 65s12-37 33-37Zm0 16c-10 0-16 8-16 21s6 20 16 20 16-7 16-20-6-21-16-21Z"/>
+    <path transform="translate(439 0)" d="M18 9h17v21h23v15H35v28q0 10 10 10h13v16H42q-24 0-24-24V45H3V30h15Z"/>
+  </g>
+</svg>

@@ -1,0 +1,233 @@
+# Using tatadot
+
+[README](../README.md) | [Bahasa Indonesia](id.md)
+
+## Installation
+
+You need Git, Rust 1.88 or later with Cargo, and an interactive terminal at least 80 columns by 24 rows. From the root of the tatadot source repository:
+
+```sh
+git --version
+cargo --version
+cargo install --locked --path .
+tatadot --version
+```
+
+Cargo normally puts the binary in `$HOME/.cargo/bin`. For Bash or another POSIX-style shell, run `export PATH="$HOME/.cargo/bin:$PATH"` if the command is unavailable. Add that line to your shell configuration to retain it in new sessions. If you prefer Make, `make install` uses `$HOME/.local/bin` by default and accepts a custom directory, for example `make install BINDIR="$HOME/bin"`. You can also build with `cargo build --release --locked` and run `./target/release/tatadot` from the repository.
+
+## How the files are organized
+
+- The **work tree** contains the files your applications read. It can be your home directory, an application config directory, or a separate directory for testing a restore.
+- The **bare repository** stores Git history, branches, and the index used to stage changes. For a home work tree, `-r .dotfiles` puts it at `$HOME/.dotfiles`.
+- A **project** is a named pair of work tree and bare repository in tatadot's local `config.toml`. The alias is local to the machine and can be reused on another machine.
+
+Commands in this guide use a POSIX-style shell. Replace example paths, names, emails, and remote URLs with your own values. The sections below describe separate starting points. Use the one that matches where your files and Git history live.
+
+## Start with files that Git does not manage yet
+
+### Set your Git identity
+
+```sh
+git config --global user.name "Your Name"
+git config --global user.email "you@example.com"
+```
+
+Both `init` and `clone` check the Git identity. To set it only for the new bare repository, pass `-n "Your Name" -e "you@example.com"` to either command. You can supply either flag individually if the other value is already configured. Git identity is the author name and email for commits. Remote access uses your SSH key or HTTPS credentials.
+
+### Create and open a project
+
+```sh
+tatadot init -r .dotfiles -p home-dotfiles "$HOME"
+tatadot -p home-dotfiles
+```
+
+The work tree must already exist for `init`. A relative `-r` path is resolved inside the work tree. Use an unused path for the bare repository. If you omit `-b`, `init` derives a branch name from the machine, such as `linux-laptop`. Pass `-b laptop` to choose a specific name. Without a work-tree argument the CLI uses the current directory.
+
+The short form `tatadot -r .dotfiles "$HOME"` opens an existing bare repo. If the path is missing and no setup options are given, it asks before initializing. Use `init` when you intend to create a repository.
+
+### Track files and make your first commit
+
+1. In **File Manager** (`1`), select a file such as `.bashrc` and press `Space`. This adds it to the index, so it is already staged. Select files individually when a directory contains a mixture of settings, caches, and credentials.
+2. In **Working Directory** (`2`), check the staged files and their diffs. Press `Enter` to focus the diff and `Esc` to return. Untracked files stay out of the Working Directory panel, so use File Manager to find them.
+3. Press `c`, enter a summary such as `Track shell configuration`, and press `Enter` from the summary field or `Ctrl+S` from either field. Use `Tab` to enter an optional description.
+
+Review diffs for passwords, tokens, and private keys before committing or pushing. Removing a file later leaves its earlier contents in Git history.
+
+### Publish to a remote
+
+Create an empty repository on your Git hosting service. From any TUI panel, press uppercase `P` after your first commit. When asked for `origin`, enter the repository URL. tatadot adds the remote and attempts to push. The first successful push for a branch without an upstream sets one on `origin`.
+
+You can also set `origin` at initialization by adding `-u git@github.com:YOUR-ACCOUNT/dotfiles.git` to the `tatadot init` command. If the remote already contains the dotfiles history you want to keep, use the restore workflow below.
+
+## Restore an existing Git repository
+
+### Restore from a remote
+
+Use this on another machine or when your dotfiles are already committed to a Git remote. The source can be a regular hosted Git repository. tatadot creates a **local bare clone** and checks out files into the work tree.
+
+```sh
+tatadot clone git@github.com:YOUR-ACCOUNT/dotfiles.git \
+  -r .dotfiles -p home-dotfiles "$HOME"
+tatadot -p home-dotfiles
+```
+
+- Without `-b`, clone uses the source repository's default branch.
+- Add `-b laptop` to restore an existing `laptop` branch. If that branch does not exist, tatadot creates it locally from the default branch. Check the CLI summary to see which branch was used.
+- The bare destination must be unused. Clone can create a missing work-tree directory.
+- Existing files at paths being checked out are moved to `<work-tree>/.dotfiles-backup/<timestamp>/` when conflicts are detected. The original relative paths are kept inside the backup. To choose a location, add `--backup-dir "$HOME/dotfiles-restore-backup"` to the clone command and use a fresh directory. Relative backup paths are resolved from the work tree.
+
+To inspect a restore before applying it to your home directory, use a separate work tree and alias:
+
+```sh
+tatadot clone git@github.com:YOUR-ACCOUNT/dotfiles.git \
+  -r .dotfiles -p restore-test "$HOME/dotfiles-restore-test"
+tatadot -p restore-test
+```
+
+Inspect both the files and the clone summary before repeating the command with your actual work tree. After restoring into a populated work tree, compare the backup files with the checked-out versions and merge any local settings you want to retain. For example, if `.bashrc` was backed up, compare it with the new file using `diff -u` and the exact backup path printed by clone.
+
+### Restore from a local regular Git repository
+
+Pass the absolute path of the source repository to `clone`. This is useful if you previously kept your configuration in a standard checkout.
+
+```sh
+tatadot clone "$HOME/src/dotfiles" \
+  -r .dotfiles -p restored-dotfiles "$HOME/dotfiles-restore-test"
+```
+
+Commit the changes you want to bring over first. Clone reads committed Git history and sets the local source path as `origin`. If the source repository stores files under paths such as `bash/.bashrc`, those paths are reproduced as-is. Check the layout before using your home directory as the work tree. To push to a hosted remote later, update the URL in the bare repo:
+
+```sh
+git --git-dir="$HOME/dotfiles-restore-test/.dotfiles" remote set-url origin \
+  git@github.com:YOUR-ACCOUNT/dotfiles.git
+```
+
+### Open an existing local bare repository
+
+Use this if your files are already in the intended work tree and you already have its bare Git repository, for example from a manual bare-dotfiles setup:
+
+```sh
+git --git-dir="$HOME/.dotfiles" rev-parse --is-bare-repository
+tatadot -r "$HOME/.dotfiles" "$HOME"
+```
+
+The first command should print `true`. Opening an existing pair uses its current Git index and work tree. To restore files from a bare repo that you only have as a backup, pass that repo's absolute path to `tatadot clone` and choose a separate bare destination, as in the local restore example above.
+
+To add an existing pair to `tatadot list` and open it by alias, add a `[[repos]]` entry as shown under [Configuration](#configuration). Confirm the paths before staging changes.
+
+## Configuration
+
+tatadot reads `$XDG_CONFIG_HOME/tatadot/config.toml`, or `~/.config/tatadot/config.toml` when `XDG_CONFIG_HOME` is unset. To use a different file for a session, run `export TATADOT_CONFIG="$HOME/tatadot-test.toml"` before invoking tatadot. Both `init` and `clone` save their project to the active config file. To switch back to the usual file, run `unset TATADOT_CONFIG`.
+
+Use one `[[repos]]` block for each project. If you are editing an existing configuration, keep its other project blocks and its existing `[ui]` section. Use absolute paths as shown here. TOML values do not expand shell variables or `~`.
+
+```toml
+[ui]
+show_hidden = true
+
+[[repos]]
+name = "home-dotfiles"
+work_tree = "/home/alex"
+bare_repo = "/home/alex/.dotfiles"
+
+[[repos]]
+name = "nvim-config"
+work_tree = "/home/alex/.config/nvim"
+bare_repo = "/home/alex/.local/share/tatadot/nvim.git"
+default_branch = "laptop"
+```
+
+`show_hidden` defaults to `true`. `default_branch` is optional and appears in the project list when set. Opening a project keeps the branch currently checked out in Git.
+
+```sh
+tatadot list
+tatadot -p home-dotfiles
+tatadot -p nvim-config
+tatadot "$HOME/.config/nvim"
+```
+
+Open a project by alias with `-p`, by an explicit pair with `-r PATH WORK_TREE`, or by its exact work-tree path. With no path, tatadot uses the current directory. If multiple registered projects share a work tree, choose one with `-p` or `-r`. With no matching registration, tatadot looks for `.dotfiles` in the selected work tree.
+
+To create a separate project for Neovim, assuming its config directory already exists:
+
+```sh
+tatadot init -r "$HOME/.local/share/tatadot/nvim.git" \
+  -p nvim-config "$HOME/.config/nvim"
+```
+
+To unregister that project, run `tatadot remove nvim-config`. Its files, history, and bare repo stay on disk. Run `tatadot list` to confirm which aliases are registered.
+
+## Using the TUI
+
+Keys are case-sensitive. Press `1` through `5` to focus a panel, `Tab` or `Shift+Tab` to cycle between panels, and `H` or `L` to move between columns. In lists, use `j` and `k` or the arrow keys. `g` and `G` jump to the top and bottom. Press `?` for help, `R` or `F5` to refresh after changes outside the TUI, and `q` or `Ctrl+C` to quit.
+
+### File Manager (1)
+
+| Key                    | Action                                                                                             |
+| ---------------------- | -------------------------------------------------------------------------------------------------- |
+| `Enter`, `l`, Right    | Open the selected directory. On a file, `Enter` focuses its preview.                               |
+| `Backspace`, `h`, Left | Go up one directory, stopping at the work-tree root.                                               |
+| `~`                    | Go to the work-tree root.                                                                          |
+| `/`, `Enter`, `Esc`    | Start filtering the current directory, keep the filter, or clear it.                               |
+| `.`                    | Toggle hidden files.                                                                               |
+| `Space`, `a`           | Track and stage a file or directory.                                                               |
+| `u`                    | Remove a path from the Git index while keeping it on disk. Commit the staged removal to record it. |
+| `e`                    | Open the selected file in the editor chosen by `VISUAL`, then `EDITOR`, then `vi`.                 |
+
+The File Manager hides the active bare repo. When tracking a directory, inspect its contents before confirming. For machine-specific files that should stay local, add patterns to the bare repo's `info/exclude`. Use a tracked `.gitignore` if you want to share the patterns across machines. Ignore rules apply to untracked files.
+
+### Working Directory (2)
+
+| Key      | Action                                                                                                                              |
+| -------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| `Space`  | Stage or unstage the selected file. Unstaging a newly added file can ask for confirmation and keeps the file on disk.               |
+| `a`      | Stage all tracked changes if any are unstaged. If all are already staged, unstage them.                                             |
+| `Enter`  | Focus the selected file's diff.                                                                                                     |
+| `c`, `C` | Commit staged changes using the TUI form or Git's external editor.                                                                  |
+| `A`      | Amend the last commit after confirmation. Amend changes its commit ID.                                                              |
+| `d`      | Discard unstaged edits after confirmation. For a newly added file, the action removes it from the index and keeps the file on disk. |
+| `s`, `S` | Stash tracked changes or open Stash Manager.                                                                                        |
+| `e`      | Open the file in the external editor.                                                                                               |
+
+In Stash Manager, use `Space` to apply and keep a stash, `g` to pop it, `d` to drop it after confirmation, and `Esc` to close. A stash requires an initial commit. Untracked files are excluded from the stash.
+
+### Branches (3), Commits (4), and Diff (5)
+
+| Panel    | Key                                             | Action                                                                                                                                                                  |
+| -------- | ----------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Branches | `Enter`, `Space`                                | Check out the selected branch.                                                                                                                                          |
+| Branches | `n`, `r`                                        | Create and switch to a branch from HEAD, or rename the selected branch.                                                                                                 |
+| Branches | `d`, `D`                                        | Delete a branch, or force-delete it even if it has unmerged commits.                                                                                                    |
+| Branches | `M`                                             | Merge the selected branch into the current branch.                                                                                                                      |
+| Commits  | `Enter`, `y`                                    | Focus the commit diff or copy its hash.                                                                                                                                 |
+| Commits  | `Space`                                         | Check out the selected commit in detached HEAD. Use Branches to return to a branch.                                                                                     |
+| Commits  | `t`, `d`                                        | Revert with a new commit, or drop the selected commit by rewriting history. The initial commit cannot be dropped. Prefer revert for undoing changes on a shared branch. |
+| Diff     | `j`/`k`, `Ctrl+D`/`Ctrl+U`, `PageDown`/`PageUp` | Scroll vertically by a line or a larger step.                                                                                                                           |
+| Diff     | `h`/`l`, `g`/`G`, `Esc`                         | Scroll horizontally, jump to the top or bottom, or return to the previous panel.                                                                                        |
+
+### Sync with another machine
+
+Press `f` to fetch remote refs without changing your files, `p` to pull updates for the current branch, or `P` to push. These operations run in the background. Pull uses the upstream and respects Git's configured pull strategy. When none is configured, tatadot uses merge-based pull. To share the same dotfiles between machines, check out the same branch on both and get the latest changes before editing. For machine-specific versions, use separate branches and merge changes you want to share.
+
+## Troubleshooting
+
+| Problem                                      | What to check                                                                                                                                                                                                                             |
+| -------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `tatadot` is missing or shows an old version | Run `command -v tatadot` and `tatadot --version`. Check the install directory and its order in `PATH`.                                                                                                                                    |
+| Git identity is missing                      | Set both global Git identity values or pass `-n` and `-e` to `init` or `clone`.                                                                                                                                                           |
+| The project cannot be found                  | Run `tatadot list` with the same config environment. Open by alias or pass both bare repo and work-tree paths. Check whether `TATADOT_CONFIG` selects a different file.                                                                   |
+| The bare destination already exists          | Open the existing bare repo with `-r` or choose a new destination for `init` or `clone`.                                                                                                                                                  |
+| A file is missing from Working Directory     | Find the file in File Manager, check hidden files and the active filter, then stage it. Clean tracked files and untracked files are omitted from Working Directory.                                                                       |
+| Push or pull cannot authenticate             | Test the remote with `git ls-remote REMOTE_URL`. Load your key into the SSH agent with `ssh-add`, configure `SSH_ASKPASS`, or set up a Git credential helper for HTTPS. Background operations cannot ask for credentials in the terminal. |
+| Pull reports no upstream                     | Push with `P` to publish a local branch and set its upstream, or set the upstream to an existing remote branch using Git.                                                                                                                 |
+| Pull, merge, or checkout is blocked          | Read the Git error, then commit or stash conflicting local changes if needed. For a merge conflict, use Git to inspect and resolve it, then refresh tatadot with `R`.                                                                     |
+| The TUI says the terminal is too small       | Enlarge it to at least 80 columns by 24 rows.                                                                                                                                                                                             |
+
+When using Git directly, specify **both** paths so the command uses the same index and work tree as tatadot. For the home example:
+
+```sh
+git -C "$HOME" --git-dir="$HOME/.dotfiles" --work-tree="$HOME" status
+git --git-dir="$HOME/.dotfiles" remote -v
+```
+
+Get the full command syntax from `tatadot --help`, `tatadot init --help`, and `tatadot clone --help`. To uninstall a Cargo installation, run `cargo uninstall tatadot`. For a Make installation, run `make uninstall` with the same `BINDIR` you used at install time. The project config, work trees, and bare repositories are stored separately from the binary.
