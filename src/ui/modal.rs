@@ -566,6 +566,7 @@ fn render_help(frame: &mut Frame, area: Rect) {
         Line::from("  space / a  Track file/dir (git add)"),
         Line::from("  u          Untrack (git rm --cached)"),
         Line::from("  /  .  ~    Search / Hidden / Root"),
+        Line::from("  Ctrl+f     Recursive file search"),
         Line::from("  e          Edit file in $EDITOR"),
     ]);
 

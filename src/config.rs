@@ -22,6 +22,28 @@ pub struct Config {
 pub struct UiConfig {
     #[serde(default = "default_show_hidden")]
     pub show_hidden: bool,
+    #[serde(default)]
+    pub recursive_search: RecursiveSearch,
+    #[serde(default)]
+    pub recursive_search_scope: RecursiveSearchScope,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum RecursiveSearch {
+    #[default]
+    Auto,
+    Fzf,
+    Skim,
+    Disabled,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum RecursiveSearchScope {
+    #[default]
+    Root,
+    Current,
 }
 
 fn default_show_hidden() -> bool {
@@ -32,6 +54,8 @@ impl Default for UiConfig {
     fn default() -> Self {
         Self {
             show_hidden: default_show_hidden(),
+            recursive_search: RecursiveSearch::default(),
+            recursive_search_scope: RecursiveSearchScope::default(),
         }
     }
 }
@@ -332,8 +356,28 @@ mod tests {
         let loaded = Config::load_from(&cfg_path).unwrap();
         assert_eq!(loaded.repos.len(), 2);
         assert!(loaded.ui.show_hidden);
+        assert_eq!(loaded.ui.recursive_search, RecursiveSearch::Auto);
         assert_eq!(loaded.repos[0].name, "home-dotfiles");
         assert_eq!(loaded.repos[1].name, "nvim-config");
+    }
+
+    #[test]
+    fn recursive_search_accepts_picker_settings_and_defaults_for_old_configs() {
+        let old: Config = toml::from_str("[ui]\nshow_hidden = false").unwrap();
+        assert_eq!(old.ui.recursive_search, RecursiveSearch::Auto);
+        assert_eq!(old.ui.recursive_search_scope, RecursiveSearchScope::Root);
+        let current: Config = toml::from_str("[ui]\nrecursive_search_scope = 'current'").unwrap();
+        assert_eq!(current.ui.recursive_search_scope, RecursiveSearchScope::Current);
+        for (name, expected) in [
+            ("auto", RecursiveSearch::Auto),
+            ("fzf", RecursiveSearch::Fzf),
+            ("skim", RecursiveSearch::Skim),
+            ("disabled", RecursiveSearch::Disabled),
+        ] {
+            let cfg: Config =
+                toml::from_str(&format!("[ui]\nrecursive_search = '{name}'")).unwrap();
+            assert_eq!(cfg.ui.recursive_search, expected);
+        }
     }
 
     #[test]

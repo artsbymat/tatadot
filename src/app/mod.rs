@@ -22,7 +22,7 @@ use crate::app::actions::{
 };
 use crate::app::file_manager::{FileManagerState, FileTrackStatus};
 pub use crate::app::text_input::TextInput;
-use crate::config::ResolvedRepo;
+use crate::config::{RecursiveSearch, RecursiveSearchScope, ResolvedRepo};
 use crate::git::branch::{self, BranchInfo};
 use crate::git::commit::{self, CommitEntry, StashEntry};
 use crate::git::diff::{self, DiffContent};
@@ -165,6 +165,7 @@ pub struct Toast {
 pub enum ExternalRequest {
     EditFile(PathBuf),
     CommitInEditor,
+    SearchFiles,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -224,6 +225,8 @@ pub struct App {
     pub device_branch_hint: String,
     pub should_quit: bool,
     pub pending_external: Option<ExternalRequest>,
+    pub recursive_search: RecursiveSearch,
+    pub recursive_search_scope: RecursiveSearchScope,
 }
 
 impl App {
@@ -273,6 +276,8 @@ impl App {
             device_branch_hint: detect_device_branch_name(),
             should_quit: false,
             pending_external: None,
+            recursive_search: RecursiveSearch::default(),
+            recursive_search_scope: RecursiveSearchScope::default(),
         };
 
         app.refresh_all();
@@ -532,6 +537,20 @@ impl App {
         }
         if self.modal.is_some() {
             self.handle_modal_key(key);
+            return;
+        }
+        if self.active_panel == Panel::FileManager
+            && key.code == KeyCode::Char('f')
+            && key.modifiers.contains(KeyModifiers::CONTROL)
+        {
+            if self.recursive_search == RecursiveSearch::Disabled {
+                self.set_toast(
+                    "Recursive search is disabled. Use / to filter this directory.",
+                    false,
+                );
+            } else {
+                self.pending_external = Some(ExternalRequest::SearchFiles);
+            }
             return;
         }
         if self.active_panel == Panel::FileManager && self.file_manager.search_active {
@@ -1890,6 +1909,29 @@ impl App {
                     ExternalRequest::EditFile(path) => editor::open_file_in_editor(terminal, &path),
                     ExternalRequest::CommitInEditor => {
                         editor::commit_in_editor(terminal, &self.runner)
+                    }
+                    ExternalRequest::SearchFiles => {
+                        let result = editor::with_suspended_tui(terminal, || {
+                            self.file_manager
+                                .pick_file(self.recursive_search, self.recursive_search_scope)
+                        })
+                        .and_then(|path| {
+                            if let Some(path) = path {
+                                self.file_manager.reveal_search_path(&path)?;
+                                self.file_manager.refresh(
+                                    &self.runner,
+                                    &self.tracked_index,
+                                    &self.working_files,
+                                );
+                                self.diff_source = DiffSource::FileManager;
+                                self.refresh_diff();
+                            }
+                            Ok(())
+                        });
+                        if let Err(err) = result {
+                            self.show_error("Recursive File Search", err.to_string());
+                        }
+                        continue;
                     }
                 };
                 self.refresh_all();

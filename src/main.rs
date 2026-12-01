@@ -190,7 +190,7 @@ fn main() -> Result<()> {
         cli.work_tree.as_deref(),
     )?;
 
-    launch_tui(resolved, config.ui.show_hidden)
+    launch_tui(resolved, config.ui)
 }
 
 fn run_init(opts: InitOptions, config: &mut Config) -> Result<()> {
@@ -244,7 +244,10 @@ fn prompt_confirm_init(bare_path: &Path, auto_branch: &str) -> Result<bool> {
     Ok(ans == "y" || ans == "yes")
 }
 
-fn launch_tui(resolved: tatadot::config::ResolvedRepo, show_hidden: bool) -> Result<()> {
+fn launch_tui(
+    resolved: tatadot::config::ResolvedRepo,
+    ui: tatadot::config::UiConfig,
+) -> Result<()> {
     // Install panic hook to guarantee terminal restoration even on panic
     let orig_hook = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |panic_info| {
@@ -270,7 +273,9 @@ fn launch_tui(resolved: tatadot::config::ResolvedRepo, show_hidden: bool) -> Res
     let mut terminal = Terminal::new(backend)?;
     terminal.clear()?;
 
-    let mut app = App::new(resolved, show_hidden);
+    let mut app = App::new(resolved, ui.show_hidden);
+    app.recursive_search = ui.recursive_search;
+    app.recursive_search_scope = ui.recursive_search_scope;
     let run_res = app.run_event_loop(&mut terminal);
 
     let _ = disable_raw_mode();

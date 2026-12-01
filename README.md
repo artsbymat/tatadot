@@ -33,6 +33,10 @@ tatadot --version
 
 Add the export to your shell configuration to keep it for future sessions. The TUI requires an interactive terminal of at least 80 columns by 24 rows.
 
+### Optional tools
+
+Install `bat` for syntax-highlighted file previews. Install either `fzf` or `skim` (`sk`) to enable recursive file search with `Ctrl+F`. These tools are optional; tatadot works without them.
+
 ### Build from source
 
 For another platform or before the first GitHub Release is published, use Git and Rust 1.88 or later with Cargo. From the source checkout, run:

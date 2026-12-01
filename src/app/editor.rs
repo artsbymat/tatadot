@@ -27,10 +27,13 @@ fn resolve_editor() -> String {
         .unwrap_or_else(|| "vi".to_string())
 }
 
-fn with_suspended_tui<B, F>(terminal: &mut Terminal<CrosstermBackend<B>>, f: F) -> Result<()>
+pub(super) fn with_suspended_tui<B, F, T>(
+    terminal: &mut Terminal<CrosstermBackend<B>>,
+    f: F,
+) -> Result<T>
 where
     B: std::io::Write,
-    F: FnOnce() -> Result<()>,
+    F: FnOnce() -> Result<T>,
 {
     disable_raw_mode()?;
     execute!(

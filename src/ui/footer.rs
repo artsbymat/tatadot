@@ -29,7 +29,7 @@ pub fn render(frame: &mut Frame, app: &App, area: Rect) {
                 " Type to filter │ Enter: lock │ Esc: clear search"
             }
             Panel::FileManager => {
-                " Enter/l: open │ Bksp/h: up │ <space>: track │ u: untrack │ /: filter │ .: hidden │ e: edit │ ?: help"
+                " /: filter │ Ctrl+f: find │ Enter: open │ Space: track │ u: untrack │ ?: help"
             }
             Panel::WorkingDir => {
                 " <space>: stage │ a: all │ c/C: commit │ d: discard │ s/S: stash │ e: edit │ P: push │ p: pull │ ?: help"

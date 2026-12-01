@@ -124,6 +124,8 @@ Use one `[[repos]]` block for each project. If you are editing an existing confi
 ```toml
 [ui]
 show_hidden = true
+recursive_search = "auto"
+recursive_search_scope = "root"
 
 [[repos]]
 name = "home-dotfiles"
@@ -169,12 +171,17 @@ Keys are case-sensitive. Press `1` through `5` to focus a panel, `Tab` or `Shift
 | `Backspace`, `h`, Left | Go up one directory, stopping at the work-tree root.                                               |
 | `~`                    | Go to the work-tree root.                                                                          |
 | `/`, `Enter`, `Esc`    | Start filtering the current directory, keep the filter, or clear it.                               |
+| `Ctrl+F`               | Open recursive search with the configured scope.                                                   |
 | `.`                    | Toggle hidden files.                                                                               |
 | `Space`, `a`           | Track and stage a file or directory.                                                               |
 | `u`                    | Remove a path from the Git index while keeping it on disk. Commit the staged removal to record it. |
 | `e`                    | Open the selected file in the editor chosen by `VISUAL`, then `EDITOR`, then `vi`.                 |
 
 The File Manager hides the active bare repo. When tracking a directory, inspect its contents before confirming. For machine-specific files that should stay local, add patterns to the bare repo's `info/exclude`. Use a tracked `.gitignore` if you want to share the patterns across machines. Ignore rules apply to untracked files.
+
+For recursive search, install `fzf` or skim (the `sk` executable). Under `[ui]` in `config.toml`, set `recursive_search = "auto"` (the default), `"fzf"`, `"skim"`, or `"disabled"`. Auto tries `fzf` first, then `sk` if `fzf` is missing. Press `Ctrl+F` to search, `Enter` to jump to the selected file and preview it, or `Esc` to return. The picker respects the current hidden-file setting and skips `.git`, the active bare repo, and symlinks. Use `/` to filter the current directory without a picker.
+
+Set `recursive_search_scope = "root"` to search the whole work tree (the default), or `"current"` to search recursively from the directory open in File Manager. Both scopes use the same exclusions.
 
 ### Working Directory (2)
 

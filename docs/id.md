@@ -124,6 +124,8 @@ Sediakan satu blok `[[repos]]` per proyek. Jika mengedit file yang sudah ada, pe
 ```toml
 [ui]
 show_hidden = true
+recursive_search = "auto"
+recursive_search_scope = "root"
 
 [[repos]]
 name = "home-dotfiles"
@@ -169,12 +171,17 @@ Huruf besar dan kecil menjalankan aksi yang berbeda. Tekan `1` sampai `5` untuk 
 | `Backspace`, `h`, Panah kiri | Naik satu direktori, dengan batas di root work tree.                                                                          |
 | `~`                          | Kembali ke root work tree.                                                                                                    |
 | `/`, `Enter`, `Esc`          | Mulai filter direktori saat ini, pertahankan filter, atau hapus filter.                                                       |
+| `Ctrl+F`                     | Buka pencarian rekursif sesuai cakupan yang diatur.                                                                           |
 | `.`                          | Tampilkan atau sembunyikan file tersembunyi.                                                                                  |
 | `Space`, `a`                 | Lacak dan stage file atau direktori.                                                                                          |
 | `u`                          | Keluarkan path dari indeks Git sambil menyimpan file di disk. Commit perubahan tersebut untuk mencatat penghapusan dari repo. |
 | `e`                          | Buka file di editor berdasarkan `VISUAL`, lalu `EDITOR`, lalu `vi`.                                                           |
 
 File Manager menyembunyikan bare repo yang aktif. Sebelum melacak satu direktori sekaligus, periksa isinya. Untuk file khusus mesin yang ingin dikecualikan, tambahkan pola di `info/exclude` milik bare repo. Jika pola perlu ikut dibagikan, gunakan `.gitignore` yang di-commit. Aturan ignore berlaku pada file yang belum dilacak.
+
+Untuk pencarian rekursif, pasang `fzf` atau skim (perintah `sk`). Di bagian `[ui]` pada `config.toml`, isi `recursive_search` dengan `"auto"` (default), `"fzf"`, `"skim"`, atau `"disabled"`. Mode `auto` memakai `fzf` jika tersedia, lalu mencoba `sk` jika `fzf` tidak ditemukan. Tekan `Ctrl+F` untuk mencari, `Enter` untuk menyorot dan melihat pratinjau file terpilih, atau `Esc` untuk kembali. Pencarian mengikuti pengaturan file tersembunyi dan melewati `.git`, bare repo aktif, serta symlink. Gunakan `/` untuk memfilter direktori aktif tanpa picker.
+
+Atur `recursive_search_scope = "root"` untuk mencari dari root work tree (default), atau `"current"` untuk mencari secara rekursif dari direktori yang sedang dibuka di File Manager. Kedua mode memakai pengecualian yang sama.
 
 ### Working Directory (2)
 

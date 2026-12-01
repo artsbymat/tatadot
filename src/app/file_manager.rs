@@ -1,8 +1,14 @@
 use std::collections::{HashMap, HashSet};
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::io::{self, BufWriter, Write};
+use std::path::{Component, Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use anyhow::{Context, Result, bail};
 
 use crate::app::text_input::TextInput;
+use crate::config::{RecursiveSearch, RecursiveSearchScope};
 use crate::git::GitRunner;
 use crate::git::status::{TrackedIndex, WorkingFile, ignored_paths};
 
@@ -78,6 +84,190 @@ impl FileManagerState {
 
     pub fn is_at_root(&self) -> bool {
         self.current_dir == self.work_tree
+    }
+
+    pub(super) fn pick_file(
+        &self,
+        backend: RecursiveSearch,
+        scope: RecursiveSearchScope,
+    ) -> Result<Option<PathBuf>> {
+        let programs: &[&str] = match backend {
+            RecursiveSearch::Auto => &["fzf", "sk"],
+            RecursiveSearch::Fzf => &["fzf"],
+            RecursiveSearch::Skim => &["sk"],
+            RecursiveSearch::Disabled => return Ok(None),
+        };
+        let start = self.search_start(scope)?;
+        let scope_label = match scope {
+            RecursiveSearchScope::Root => "work-tree root",
+            RecursiveSearchScope::Current => "current directory",
+        };
+        let header = format!("Recursive File Search · {scope_label} · Enter reveal · Esc back");
+        let start_relative = start.strip_prefix(&self.work_tree)?;
+        for &program in programs {
+            let mut child = match Command::new(program)
+                .args(["--read0", "--print0", "--layout=reverse"])
+                .arg("--header")
+                .arg(&header)
+                .current_dir(start)
+                .env_remove("FZF_DEFAULT_OPTS")
+                .env_remove("FZF_DEFAULT_OPTS_FILE")
+                .env_remove("SKIM_DEFAULT_OPTIONS")
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .spawn()
+            {
+                Ok(child) => child,
+                Err(err) if err.kind() == io::ErrorKind::NotFound => continue,
+                Err(err) => return Err(err).with_context(|| format!("Could not launch {program}")),
+            };
+
+            let stopped = AtomicBool::new(false);
+            let input = child.stdin.take().expect("picker stdin is piped");
+            let (output, written) = std::thread::scope(|scope| {
+                let writer = scope
+                    .spawn(|| self.write_search_paths(start, BufWriter::new(input), &stopped));
+                let output = child.wait_with_output();
+                stopped.store(true, Ordering::Relaxed);
+                (output, writer.join().expect("file search writer panicked"))
+            });
+            let output = output.with_context(|| format!("Could not wait for {program}"))?;
+            match output.status.code() {
+                Some(1 | 130) => return Ok(None),
+                Some(0) => {}
+                _ => bail!("{program} exited with {}", output.status),
+            }
+            if let Err(err) = written
+                && err.kind() != io::ErrorKind::BrokenPipe
+            {
+                return Err(err).context("Could not send file paths to the picker");
+            }
+            let selected = output.stdout.strip_suffix(&[0]).unwrap_or_default();
+            if selected.is_empty() || selected.contains(&0) {
+                bail!("{program} did not return a single file path");
+            }
+            let path = PathBuf::from(std::str::from_utf8(selected)?);
+            if !path.starts_with(start_relative) {
+                bail!("The selected file is outside the search directory");
+            }
+            return Ok(Some(path));
+        }
+        bail!(
+            "Install {} to search recursively, or use / to filter this directory.",
+            programs.join(" or ")
+        )
+    }
+
+    fn search_start(&self, scope: RecursiveSearchScope) -> Result<&Path> {
+        if scope == RecursiveSearchScope::Root || self.is_at_root() {
+            return Ok(&self.work_tree);
+        }
+
+        let current = &self.current_dir;
+        let relative = current.strip_prefix(&self.work_tree)?;
+        let root = fs::canonicalize(&self.work_tree)?;
+        if !current.is_dir()
+            || fs::canonicalize(current)? != root.join(relative)
+            || current
+                .ancestors()
+                .take_while(|path| *path != self.work_tree)
+                .any(|path| {
+                    !path
+                        .file_name()
+                        .and_then(|name| name.to_str())
+                        .is_some_and(|name| self.can_search(path, name))
+                })
+        {
+            bail!("The current directory is excluded from recursive search");
+        }
+        Ok(current)
+    }
+
+    fn can_search(&self, path: &Path, name: &str) -> bool {
+        name != ".git"
+            && (self.show_hidden || !name.starts_with('.'))
+            && path != self.bare_repo
+            && path != self.bare_repo_canonical
+    }
+
+    fn write_search_paths(
+        &self,
+        start: &Path,
+        mut output: impl Write,
+        stopped: &AtomicBool,
+    ) -> io::Result<()> {
+        let mut dirs = vec![start.to_path_buf()];
+        while let Some(dir) = dirs.pop() {
+            if stopped.load(Ordering::Relaxed) {
+                break;
+            }
+            let Ok(entries) = fs::read_dir(dir) else {
+                continue;
+            };
+            for entry in entries.flatten() {
+                if stopped.load(Ordering::Relaxed) {
+                    return Ok(());
+                }
+                let path = entry.path();
+                // shortcut: skip non-UTF-8 names until the picker can round-trip their raw paths.
+                let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
+                    continue;
+                };
+                if !self.can_search(&path, name) {
+                    continue;
+                }
+                let Ok(kind) = entry.file_type() else {
+                    continue;
+                };
+                if kind.is_dir() {
+                    dirs.push(path);
+                } else if kind.is_file()
+                    && let Ok(relative) = path.strip_prefix(&self.work_tree)
+                    && let Some(relative) = relative.to_str()
+                {
+                    output.write_all(relative.as_bytes())?;
+                    output.write_all(&[0])?;
+                }
+            }
+        }
+        output.flush()
+    }
+
+    pub(super) fn reveal_search_path(&mut self, relative: &Path) -> Result<()> {
+        let mut path = self.work_tree.clone();
+        let mut stack = vec![fs::canonicalize(&path)?];
+        let mut components = relative.components().peekable();
+        while let Some(Component::Normal(name)) = components.next() {
+            path.push(name);
+            let kind = fs::symlink_metadata(&path)?.file_type();
+            if !name
+                .to_str()
+                .is_some_and(|name| self.can_search(&path, name))
+            {
+                break;
+            }
+            if components.peek().is_none() && kind.is_file() {
+                self.current_dir = path
+                    .parent()
+                    .expect("file is below work tree")
+                    .to_path_buf();
+                self.dir_stack = stack;
+                self.search_query.clear();
+                self.search_active = false;
+                self.selected = 0;
+                self.pending_select_name = name.to_str().map(str::to_owned);
+                return Ok(());
+            }
+            if !kind.is_dir() {
+                break;
+            }
+            let canonical = fs::canonicalize(&path)?;
+            if canonical != stack.last().expect("stack starts at work tree").join(name) {
+                break;
+            }
+            stack.push(canonical);
+        }
+        bail!("The selected file is no longer available in the work tree")
     }
 
     pub fn refresh(
@@ -372,6 +562,88 @@ impl FileManagerState {
 mod tests {
     use super::*;
     use tempfile::tempdir;
+
+    #[test]
+    fn recursive_search_lists_and_reveals_files_inside_the_work_tree() {
+        let temp = tempdir().unwrap();
+        let root = temp.path().join("home");
+        let bare = root.join("repo");
+        let target = Path::new("nested/sub/init config.lua");
+        for file in [
+            target,
+            Path::new(".hidden/init.lua"),
+            Path::new("nested/.git/HEAD"),
+            Path::new("repo/HEAD"),
+        ] {
+            let path = root.join(file);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, "").unwrap();
+        }
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(temp.path(), root.join("loop")).unwrap();
+
+        let mut manager = FileManagerState::new(root.clone(), bare, false);
+        let mut paths = Vec::new();
+        manager
+            .write_search_paths(&root, &mut paths, &AtomicBool::new(false))
+            .unwrap();
+        let only_path = paths.strip_suffix(&[0]).unwrap();
+        assert_eq!(Path::new(std::str::from_utf8(only_path).unwrap()), target);
+        assert!(manager.reveal_search_path(Path::new("../outside")).is_err());
+        #[cfg(unix)]
+        assert!(
+            manager
+                .reveal_search_path(Path::new("loop/home/nested/sub/init config.lua"))
+                .is_err()
+        );
+        assert!(manager.reveal_search_path(Path::new("repo/HEAD")).is_err());
+
+        manager.show_hidden = true;
+        paths.clear();
+        manager
+            .write_search_paths(&root, &mut paths, &AtomicBool::new(false))
+            .unwrap();
+        let paths: Vec<_> = paths
+            .split(|&byte| byte == 0)
+            .filter(|p| !p.is_empty())
+            .map(|p| Path::new(std::str::from_utf8(p).unwrap()))
+            .collect();
+        assert_eq!(paths.len(), 2);
+        assert!(paths.contains(&Path::new(".hidden/init.lua")));
+
+        manager.search_query = TextInput::from("old filter");
+        manager.reveal_search_path(target).unwrap();
+        assert_eq!(manager.current_dir, root.join("nested/sub"));
+        assert!(manager.search_query.is_empty());
+        let runner = GitRunner::new(manager.bare_repo.clone(), root.clone());
+        manager.refresh(&runner, &TrackedIndex::default(), &[]);
+        assert_eq!(
+            manager.selected_entry().unwrap().abs_path,
+            root.join(target)
+        );
+        assert_eq!(
+            manager.search_start(RecursiveSearchScope::Root).unwrap(),
+            root
+        );
+        let start = manager.search_start(RecursiveSearchScope::Current).unwrap();
+        assert_eq!(start, root.join("nested/sub"));
+        let mut scoped_paths = Vec::new();
+        manager
+            .write_search_paths(start, &mut scoped_paths, &AtomicBool::new(false))
+            .unwrap();
+        let scoped_path = scoped_paths.strip_suffix(&[0]).unwrap();
+        assert_eq!(Path::new(std::str::from_utf8(scoped_path).unwrap()), target);
+        #[cfg(unix)]
+        {
+            let mut linked = manager.clone();
+            linked.current_dir = root.join("loop");
+            assert!(linked.search_start(RecursiveSearchScope::Current).is_err());
+        }
+        assert!(manager.go_parent());
+        assert_eq!(manager.current_dir, root.join("nested"));
+        assert!(manager.go_parent());
+        assert!(manager.is_at_root());
+    }
 
     #[test]
     fn enforces_work_tree_boundary_and_hides_bare_repo_and_dotdot() {
