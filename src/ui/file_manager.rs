@@ -2,14 +2,14 @@ use ratatui::Frame;
 use ratatui::layout::{Constraint, Direction, Layout, Position, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{List, ListItem, Paragraph};
+use ratatui::widgets::{ListItem, Paragraph};
 
 use crate::app::App;
 use crate::app::file_manager::FileTrackStatus;
 use crate::config::shorten_home;
 use crate::ui::{
     ACCENT_AMBER, ACCENT_BLUE, ACCENT_CYAN, ACCENT_GREEN, ACCENT_RED, BG_MAIN, BG_SEL_INACTIVE,
-    FG_DIM, FG_MUTED, list_counter, list_highlight_style, panel_block,
+    FG_DIM, FG_MUTED, is_basic_tty, list_counter, panel_block, styled_list,
 };
 
 pub fn render(frame: &mut Frame, app: &mut App, area: Rect, active: bool) {
@@ -110,9 +110,14 @@ pub fn render(frame: &mut Frame, app: &mut App, area: Rect, active: bool) {
                 Style::default().fg(Color::White)
             };
 
+            let badge = if is_basic_tty() && entry.status == FileTrackStatus::TrackedClean {
+                "[+]"
+            } else {
+                entry.status.badge()
+            };
             let mut spans = vec![
                 Span::styled(
-                    format!(" {:<3} ", entry.status.badge()),
+                    format!(" {badge:<3} "),
                     Style::default()
                         .fg(badge_color)
                         .add_modifier(Modifier::BOLD),
@@ -136,7 +141,7 @@ pub fn render(frame: &mut Frame, app: &mut App, area: Rect, active: bool) {
         })
         .collect();
 
-    let list = List::new(items).highlight_style(list_highlight_style(active));
+    let list = styled_list(items, active);
     app.fm_list_state.select(Some(selected));
     frame.render_stateful_widget(list, chunks[1], &mut app.fm_list_state);
 }

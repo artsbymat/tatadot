@@ -7,11 +7,13 @@ pub mod header;
 pub mod modal;
 pub mod working_dir;
 
+use std::sync::OnceLock;
+
 use ratatui::Frame;
 use ratatui::layout::{Alignment, Constraint, Direction, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::Line;
-use ratatui::widgets::{Block, BorderType, Borders, Paragraph, Wrap};
+use ratatui::widgets::{Block, BorderType, Borders, List, ListItem, Paragraph, Wrap};
 
 use crate::app::{App, Panel};
 
@@ -34,13 +36,33 @@ pub const ACCENT_BLUE: Color = Color::Blue;
 pub const ACCENT_RED: Color = Color::Red;
 pub const ACCENT_MAUVE: Color = Color::Magenta;
 
+fn is_basic_tty_term(term: Option<&str>) -> bool {
+    matches!(
+        term.map(str::trim),
+        Some("linux" | "vt100" | "vt220" | "dumb" | "cons25" | "ansi")
+    )
+}
+
+pub fn is_basic_tty() -> bool {
+    static IS_TTY: OnceLock<bool> = OnceLock::new();
+    *IS_TTY.get_or_init(|| is_basic_tty_term(std::env::var("TERM").ok().as_deref()))
+}
+
+pub fn border_type() -> BorderType {
+    if is_basic_tty() {
+        BorderType::Plain
+    } else {
+        BorderType::Rounded
+    }
+}
+
 pub fn panel_block<'a>(title: String, counter: Option<String>, active: bool) -> Block<'a> {
     let border_color = if active { ACCENT_GREEN } else { FG_MUTED };
     let title_color = if active { ACCENT_GREEN } else { ACCENT_AMBER };
 
     let mut block = Block::default()
         .borders(Borders::ALL)
-        .border_type(BorderType::Rounded)
+        .border_type(border_type())
         .border_style(Style::default().fg(border_color))
         .style(Style::default().bg(BG_MAIN).fg(FG_TEXT))
         .title(
@@ -70,13 +92,39 @@ pub fn list_counter(selected: usize, total: usize) -> String {
     }
 }
 
-pub fn list_highlight_style(active: bool) -> Style {
-    let bg = if active {
-        BG_SEL_ACTIVE
+fn list_highlight_style_for(active: bool, basic_tty: bool) -> Style {
+    if active && basic_tty {
+        // Linux TTY (TERM=linux) ignores bright backgrounds (SGR 100 / DarkGray),
+        // and REVERSED turns Blue/DarkGray spans into dark-on-dark. Explicit Black
+        // on Gray (SGR 30 on 47) without BOLD/DIM stays high-contrast for every row.
+        Style::default()
+            .fg(Color::Black)
+            .bg(Color::Gray)
+            .remove_modifier(Modifier::BOLD | Modifier::DIM)
     } else {
-        BG_SEL_INACTIVE
-    };
-    Style::default().bg(bg).add_modifier(Modifier::BOLD)
+        let bg = if active {
+            BG_SEL_ACTIVE
+        } else {
+            BG_SEL_INACTIVE
+        };
+        Style::default().bg(bg).add_modifier(Modifier::BOLD)
+    }
+}
+
+pub fn list_highlight_style(active: bool) -> Style {
+    list_highlight_style_for(active, is_basic_tty())
+}
+
+pub fn styled_list<'a>(items: Vec<ListItem<'a>>, active: bool) -> List<'a> {
+    List::new(items).highlight_style(list_highlight_style(active))
+}
+
+pub fn display_sync_indicator(sync: &str) -> String {
+    if is_basic_tty() {
+        sync.replace('✓', "=")
+    } else {
+        sync.to_string()
+    }
 }
 
 pub fn render(frame: &mut Frame, app: &mut App) {
@@ -98,7 +146,7 @@ pub fn render(frame: &mut Frame, app: &mut App) {
         .block(
             Block::default()
                 .borders(Borders::ALL)
-                .border_type(BorderType::Rounded)
+                .border_type(border_type())
                 .border_style(Style::default().fg(ACCENT_RED))
                 .title(" tatadot "),
         );
@@ -174,4 +222,58 @@ pub fn centered_rect(percent_x: u16, height: u16, area: Rect) -> Rect {
             Constraint::Percentage((100u16.saturating_sub(percent_x)) / 2),
         ])
         .split(vert[1])[1]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ratatui::Terminal;
+    use ratatui::backend::TestBackend;
+    use ratatui::text::Span;
+    use ratatui::widgets::ListState;
+
+    #[test]
+    fn tty_detection_and_highlight_adapt_for_linux_console() {
+        assert!(is_basic_tty_term(Some("linux")));
+        assert!(is_basic_tty_term(Some("vt220")));
+        assert!(is_basic_tty_term(Some("dumb")));
+        assert!(!is_basic_tty_term(Some("xterm-256color")));
+        assert!(!is_basic_tty_term(Some("xterm-kitty")));
+        assert!(!is_basic_tty_term(None));
+
+        let tty_active = list_highlight_style_for(true, true);
+        assert_eq!(tty_active.fg, Some(Color::Black));
+        assert_eq!(tty_active.bg, Some(Color::Gray));
+        assert!(tty_active.sub_modifier.contains(Modifier::BOLD));
+        assert!(tty_active.sub_modifier.contains(Modifier::DIM));
+
+        let gui_active = list_highlight_style_for(true, false);
+        assert_eq!(gui_active.bg, Some(BG_SEL_ACTIVE));
+        assert!(!gui_active.add_modifier.contains(Modifier::REVERSED));
+    }
+
+    #[test]
+    fn tty_highlight_overrides_directory_blue_and_bold_for_contrast() {
+        let backend = TestBackend::new(30, 3);
+        let mut terminal = Terminal::new(backend).unwrap();
+        let items = vec![ListItem::new(Line::from(vec![
+            Span::styled(" [+] ", Style::default().fg(ACCENT_CYAN).add_modifier(Modifier::BOLD)),
+            Span::styled(".config", Style::default().fg(ACCENT_BLUE).add_modifier(Modifier::BOLD)),
+        ]))];
+        let list = List::new(items).highlight_style(list_highlight_style_for(true, true));
+        let mut state = ListState::default();
+        state.select(Some(0));
+
+        terminal
+            .draw(|f| f.render_stateful_widget(list, f.area(), &mut state))
+            .unwrap();
+
+        let buf = terminal.backend().buffer();
+        // Check a cell inside ".config" (column 5 = '.')
+        let cell = &buf[(5, 0)];
+        assert_eq!(cell.symbol(), ".");
+        assert_eq!(cell.fg, Color::Black);
+        assert_eq!(cell.bg, Color::Gray);
+        assert!(!cell.modifier.contains(Modifier::BOLD));
+    }
 }

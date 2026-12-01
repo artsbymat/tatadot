@@ -2,14 +2,12 @@ use ratatui::Frame;
 use ratatui::layout::{Alignment, Constraint, Direction, Layout, Position, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{
-    Block, BorderType, Borders, Clear, List, ListItem, ListState, Paragraph, Wrap,
-};
+use ratatui::widgets::{Block, Borders, Clear, ListItem, ListState, Paragraph, Wrap};
 
 use crate::app::{App, CommitField, ModalState, TextInput};
 use crate::ui::{
     ACCENT_AMBER, ACCENT_BLUE, ACCENT_CYAN, ACCENT_GREEN, ACCENT_MAUVE, ACCENT_RED, BG_MAIN,
-    BG_SEL_ACTIVE, FG_MUTED, FG_SUBTEXT, FG_TEXT, centered_rect,
+    FG_MUTED, FG_SUBTEXT, FG_TEXT, border_type, centered_rect, is_basic_tty, styled_list,
 };
 
 pub fn render(frame: &mut Frame, app: &App, modal: &ModalState, area: Rect) {
@@ -79,7 +77,7 @@ fn render_hook_output(frame: &mut Frame, app: &App, back: usize, column: u16, ar
 fn popup_block<'a>(title: &str, border_color: Color) -> Block<'a> {
     Block::default()
         .borders(Borders::ALL)
-        .border_type(BorderType::Rounded)
+        .border_type(border_type())
         .border_style(Style::default().fg(border_color))
         .style(Style::default().bg(BG_MAIN).fg(FG_TEXT))
         .title(
@@ -187,7 +185,7 @@ fn render_commit(
     };
     let sum_block = Block::default()
         .borders(Borders::ALL)
-        .border_type(BorderType::Rounded)
+        .border_type(border_type())
         .border_style(Style::default().fg(sum_border))
         .style(Style::default().bg(BG_MAIN).fg(FG_TEXT))
         .title(
@@ -218,7 +216,7 @@ fn render_commit(
     let desc_border = if desc_focused { ACCENT_GREEN } else { FG_MUTED };
     let desc_block = Block::default()
         .borders(Borders::ALL)
-        .border_type(BorderType::Rounded)
+        .border_type(border_type())
         .border_style(Style::default().fg(desc_border))
         .style(Style::default().bg(BG_MAIN).fg(FG_TEXT))
         .title(
@@ -281,7 +279,7 @@ fn render_input(
 
     let block = Block::default()
         .borders(Borders::ALL)
-        .border_type(BorderType::Rounded)
+        .border_type(border_type())
         .border_style(Style::default().fg(ACCENT_GREEN))
         .style(Style::default().bg(BG_MAIN).fg(FG_TEXT))
         .title(
@@ -315,7 +313,7 @@ fn render_input(
     );
 
     let input_area = chunks[1];
-    let prefix = "› ";
+    let prefix = if is_basic_tty() { "> " } else { "› " };
     let prefix_w = display_width(prefix);
     let text_area = Rect::new(
         input_area.x.saturating_add(prefix_w as u16),
@@ -403,7 +401,7 @@ fn render_confirm(
     };
     let outer = Block::default()
         .borders(Borders::ALL)
-        .border_type(BorderType::Rounded)
+        .border_type(border_type())
         .border_style(Style::default().fg(border_color))
         .style(Style::default().bg(BG_MAIN).fg(FG_TEXT))
         .title(
@@ -483,7 +481,7 @@ fn render_error(frame: &mut Frame, title: &str, message: &str, area: Rect) {
 
     let outer = Block::default()
         .borders(Borders::ALL)
-        .border_type(BorderType::Rounded)
+        .border_type(border_type())
         .border_style(Style::default().fg(ACCENT_RED))
         .style(Style::default().bg(BG_MAIN).fg(FG_TEXT))
         .title(
@@ -541,11 +539,7 @@ fn render_stash_manager(frame: &mut Frame, app: &App, selected: usize, area: Rec
                 ]))
             })
             .collect();
-        let list = List::new(items).highlight_style(
-            Style::default()
-                .bg(BG_SEL_ACTIVE)
-                .add_modifier(Modifier::BOLD),
-        );
+        let list = styled_list(items, true);
         let mut state = ListState::default();
         state.select(Some(selected.min(app.stashes.len().saturating_sub(1))));
         frame.render_stateful_widget(list, chunks[0], &mut state);

@@ -2,12 +2,12 @@ use ratatui::Frame;
 use ratatui::layout::{Constraint, Direction, Layout, Rect};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{List, ListItem, Paragraph};
+use ratatui::widgets::{ListItem, Paragraph};
 
 use crate::app::App;
 use crate::ui::{
-    ACCENT_AMBER, ACCENT_GREEN, ACCENT_RED, BG_MAIN, FG_MUTED, FG_TEXT, list_counter,
-    list_highlight_style, panel_block,
+    ACCENT_AMBER, ACCENT_GREEN, ACCENT_RED, BG_MAIN, FG_MUTED, FG_TEXT, is_basic_tty, list_counter,
+    panel_block, styled_list,
 };
 
 pub fn render(frame: &mut Frame, app: &mut App, area: Rect, active: bool) {
@@ -50,9 +50,10 @@ pub fn render(frame: &mut Frame, app: &mut App, area: Rect, active: bool) {
     frame.render_widget(Paragraph::new(sub).style(Style::default().bg(BG_MAIN)), chunks[0]);
 
     if app.working_files.is_empty() {
+        let ok_icon = if is_basic_tty() { "*" } else { "✓" };
         let clean = Paragraph::new(vec![
             Line::from(Span::styled(
-                " ✓ Working tree clean (no modified tracked files)",
+                format!(" {ok_icon} Working tree clean (no modified tracked files)"),
                 Style::default().fg(ACCENT_GREEN),
             )),
             Line::from(Span::styled(
@@ -113,7 +114,7 @@ pub fn render(frame: &mut Frame, app: &mut App, area: Rect, active: bool) {
         })
         .collect();
 
-    let list = List::new(items).highlight_style(list_highlight_style(active));
+    let list = styled_list(items, active);
     app.wd_list_state.select(Some(selected));
     frame.render_stateful_widget(list, chunks[1], &mut app.wd_list_state);
 }

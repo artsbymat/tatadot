@@ -2,12 +2,12 @@ use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{List, ListItem, Paragraph};
+use ratatui::widgets::{ListItem, Paragraph};
 
 use crate::app::App;
 use crate::ui::{
-    ACCENT_AMBER, ACCENT_CYAN, ACCENT_GREEN, FG_MUTED, FG_TEXT, list_counter,
-    list_highlight_style, panel_block,
+    ACCENT_AMBER, ACCENT_CYAN, ACCENT_GREEN, FG_MUTED, FG_TEXT, display_sync_indicator,
+    list_counter, panel_block, styled_list,
 };
 
 pub fn render(frame: &mut Frame, app: &mut App, area: Rect, active: bool) {
@@ -65,7 +65,7 @@ pub fn render(frame: &mut Frame, app: &mut App, area: Rect, active: bool) {
                 ));
             }
 
-            let sync = br.sync_indicator();
+            let sync = display_sync_indicator(&br.sync_indicator());
             if !sync.is_empty() {
                 let sync_color = if br.is_unborn || br.behind > 0 {
                     ACCENT_AMBER
@@ -84,7 +84,7 @@ pub fn render(frame: &mut Frame, app: &mut App, area: Rect, active: bool) {
         })
         .collect();
 
-    let list = List::new(items).highlight_style(list_highlight_style(active));
+    let list = styled_list(items, active);
     app.br_list_state.select(Some(selected));
     frame.render_stateful_widget(list, inner, &mut app.br_list_state);
 }

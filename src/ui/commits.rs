@@ -2,12 +2,12 @@ use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{List, ListItem, Paragraph};
+use ratatui::widgets::{ListItem, Paragraph};
 
 use crate::app::App;
 use crate::ui::{
     ACCENT_AMBER, ACCENT_BLUE, ACCENT_CYAN, ACCENT_GREEN, ACCENT_MAUVE, ACCENT_RED, FG_MUTED,
-    FG_TEXT, list_counter, list_highlight_style, panel_block,
+    FG_TEXT, is_basic_tty, list_counter, panel_block, styled_list,
 };
 
 fn lane_color(idx: usize) -> Color {
@@ -78,12 +78,18 @@ pub fn render(frame: &mut Frame, app: &mut App, area: Rect, active: bool) {
                 Span::raw(" "),
             ];
 
+            let basic_tty = is_basic_tty();
             for seg in &c.graph {
                 if seg.text == " " {
                     spans.push(Span::raw(" "));
                 } else {
+                    let glyph = if basic_tty && seg.text == "○" {
+                        "*"
+                    } else {
+                        seg.text
+                    };
                     spans.push(Span::styled(
-                        seg.text,
+                        glyph,
                         Style::default().fg(lane_color(seg.color_idx)),
                     ));
                 }
@@ -96,7 +102,7 @@ pub fn render(frame: &mut Frame, app: &mut App, area: Rect, active: bool) {
         })
         .collect();
 
-    let list = List::new(items).highlight_style(list_highlight_style(active));
+    let list = styled_list(items, active);
     app.cm_list_state.select(Some(selected));
     frame.render_stateful_widget(list, inner, &mut app.cm_list_state);
 }
