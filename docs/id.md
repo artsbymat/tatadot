@@ -4,7 +4,9 @@
 
 ## Instalasi
 
-Siapkan Git, Rust 1.88 atau lebih baru beserta Cargo, dan terminal interaktif berukuran minimal 80 kolom kali 24 baris. Jalankan perintah berikut dari direktori utama kode sumber tatadot:
+> **Catatan:** tatadot hanya pernah diuji langsung di Arch Linux. Binary siap pakai untuk distro Linux lain, macOS (`x86_64`, `aarch64`), dan Windows (`x86_64`) dibuild melalui GitHub Actions dan belum pernah diuji secara langsung di platform tersebut.
+
+Anda dapat memasang binary siap pakai dari GitHub Releases (Linux dan macOS lewat `install.sh`, atau Windows lewat arsip `.zip`), atau build dari sumber. Untuk build dari sumber, siapkan Git, Rust 1.88 atau lebih baru beserta Cargo, dan terminal interaktif berukuran minimal 80 kolom kali 24 baris. Jalankan perintah berikut dari direktori utama kode sumber tatadot:
 
 ```sh
 git --version

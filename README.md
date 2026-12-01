@@ -8,11 +8,17 @@ tatadot manages dotfiles with Git from a terminal. A bare repository stores Git 
 
 ## Install from GitHub Releases
 
-The prebuilt binary targets Linux x86_64 with glibc. You need Git, Bash, curl, tar, and sha256sum.
+Prebuilt binaries are published for Linux (`x86_64`, `aarch64`), macOS (`x86_64`, `aarch64`), and Windows (`x86_64` `.zip`).
+
+> **Note:** tatadot has only been tested directly on Arch Linux. Builds for other Linux distributions, macOS, and Windows are compiled via GitHub Actions and have not been manually tested on those platforms.
+
+For Linux and macOS (requires Git, Bash, `curl`, `tar`, and `sha256sum` or `shasum`):
 
 ```sh
 curl -fsSL https://github.com/artsbymat/tatadot/releases/latest/download/install.sh | bash
 ```
+
+On Windows, download the `tatadot-vX.Y.Z-x86_64-pc-windows-msvc.zip` archive from GitHub Releases, verify its checksum against `SHA256SUMS`, and extract `tatadot.exe` to a directory in your `PATH`.
 
 The script downloads the latest release archive, verifies its SHA-256 checksum, and installs `tatadot` in `$HOME/.local/bin` without requiring sudo. If you already cloned the source from GitHub, run `bash install.sh` from the checkout.
 
@@ -84,7 +90,7 @@ See the hook configuration and test script in the [English guide](docs/en.md#bra
 
 ## Publishing a release
 
-The release workflow runs when a stable version tag such as `v0.1.0` is pushed to GitHub. It tests the tagged source, builds a Linux x86_64 archive, and publishes it to GitHub Releases with `install.sh` and `SHA256SUMS`. An existing draft for the same tag is published after its assets are uploaded.
+The release workflow runs when a stable version tag such as `v0.2.1` is pushed to GitHub. It tests the tagged source, builds release archives for Linux (`x86_64`, `aarch64`), macOS (`x86_64`, `aarch64`), and Windows (`x86_64`), and publishes them to GitHub Releases with `install.sh` and `SHA256SUMS`. An existing draft for the same tag is published after its assets are uploaded.
 
 Commit the release workflow and version changes before tagging. The tag must match the version in `Cargo.toml` and `Cargo.lock`.
 

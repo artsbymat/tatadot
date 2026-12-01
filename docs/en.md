@@ -4,7 +4,9 @@
 
 ## Installation
 
-You need Git, Rust 1.88 or later with Cargo, and an interactive terminal at least 80 columns by 24 rows. From the root of the tatadot source repository:
+> **Note:** tatadot has only been tested directly on Arch Linux. Prebuilt binaries for other Linux distributions, macOS (`x86_64`, `aarch64`), and Windows (`x86_64`) are built via GitHub Actions and have not been manually tested on those platforms.
+
+You can install a prebuilt binary from GitHub Releases (Linux and macOS via `install.sh`, or Windows via the `.zip` archive), or build from source. To build from source, you need Git, Rust 1.88 or later with Cargo, and an interactive terminal at least 80 columns by 24 rows. From the root of the tatadot source repository:
 
 ```sh
 git --version
