@@ -3,8 +3,11 @@ pub mod editor;
 pub mod file_manager;
 pub mod text_input;
 
+use std::collections::VecDeque;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::mpsc::{self, Receiver, TryRecvError};
+use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 
 use anyhow::Result;
@@ -18,11 +21,12 @@ use ratatui::widgets::ListState;
 use serde::{Deserialize, Serialize};
 
 use crate::app::actions::{
-    RefreshWorker, RemoteOp, RemoteWorker, RepoSnapshot, copy_to_clipboard,
+    RefreshWorker, RemoteOp, RemoteWorker, RepoSnapshot, SwitchUpdate, checkout_for_switch,
+    copy_to_clipboard, switch_with_hooks,
 };
 use crate::app::file_manager::{FileManagerState, FileTrackStatus};
 pub use crate::app::text_input::TextInput;
-use crate::config::{RecursiveSearch, RecursiveSearchScope, ResolvedRepo};
+use crate::config::{BranchHooks, RecursiveSearch, RecursiveSearchScope, ResolvedRepo};
 use crate::git::branch::{self, BranchInfo};
 use crate::git::commit::{self, CommitEntry, StashEntry};
 use crate::git::diff::{self, DiffContent};
@@ -126,6 +130,10 @@ pub enum InputAction {
 #[derive(Debug, Clone)]
 pub enum ModalState {
     Help,
+    HookOutput {
+        back: usize,
+        column: u16,
+    },
     Error {
         title: String,
         message: String,
@@ -195,6 +203,10 @@ pub struct App {
 
     pub branches: Vec<BranchInfo>,
     pub branch_selected: usize,
+    pub branch_hooks: BranchHooks,
+    pub switch_stage: Option<&'static str>,
+    pub hook_output: VecDeque<String>,
+    pending_switch: Option<(String, Instant, Receiver<SwitchUpdate>)>,
     pub current_branch: String,
     pub is_unborn: bool,
     pub remote_name: Option<String>,
@@ -251,6 +263,10 @@ impl App {
             working_selected: 0,
             branches: Vec::new(),
             branch_selected: 0,
+            branch_hooks: BranchHooks::default(),
+            switch_stage: None,
+            hook_output: VecDeque::new(),
+            pending_switch: None,
             current_branch: String::new(),
             is_unborn: false,
             remote_name: None,
@@ -327,7 +343,7 @@ impl App {
     }
 
     pub fn trigger_background_refresh(&mut self) {
-        if self.remote_worker.busy.is_some() {
+        if self.remote_worker.busy.is_some() || self.pending_switch.is_some() {
             return;
         }
         let selected_path = self
@@ -499,11 +515,51 @@ impl App {
         self.branches.iter().find(|b| b.is_current)
     }
 
+    pub fn switch_elapsed(&self) -> Option<Duration> {
+        self.pending_switch
+            .as_ref()
+            .map(|(_, started, _)| started.elapsed())
+    }
+
     pub fn tick(&mut self) {
         if let Some(toast) = &self.toast
             && Instant::now() >= toast.expires_at
         {
             self.toast = None;
+        }
+        if let Some((target, mut started, updates)) = self.pending_switch.take() {
+            for _ in 0..128 {
+                match updates.try_recv() {
+                    Ok(SwitchUpdate::Stage(stage)) => {
+                        started = Instant::now();
+                        self.switch_stage = Some(stage);
+                        self.push_hook_output(format!("[{stage}]"));
+                    }
+                    Ok(SwitchUpdate::CheckedOut) => self.mark_branch_checked_out(&target),
+                    Ok(SwitchUpdate::Output(line)) => self.push_hook_output(line),
+                    Ok(SwitchUpdate::Finished(result)) => {
+                        if let Err(err) = &result {
+                            for line in format!("{err:#}").lines() {
+                                self.push_hook_output(line.into());
+                            }
+                        }
+                        self.finish_branch_switch(&target, result);
+                        return;
+                    }
+                    Err(TryRecvError::Empty) => {
+                        break;
+                    }
+                    Err(TryRecvError::Disconnected) => {
+                        self.finish_branch_switch(
+                            &target,
+                            Err(anyhow::anyhow!("Branch switch worker stopped.")),
+                        );
+                        return;
+                    }
+                }
+            }
+            self.pending_switch = Some((target, started, updates));
+            return;
         }
         if let Some(done) = self.remote_worker.poll() {
             match done.result {
@@ -530,13 +586,61 @@ impl App {
     }
 
     pub fn handle_key(&mut self, key: KeyEvent) {
-        if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('c') {
+        if self.pending_switch.is_some() && self.modal.is_none() {
+            let navigation = matches!(
+                key.code,
+                KeyCode::Char('O' | '?' | '1'..='5' | 'H' | 'L' | 'j' | 'k' | 'g' | 'G')
+                    | KeyCode::Tab
+                    | KeyCode::BackTab
+                    | KeyCode::Down
+                    | KeyCode::Up
+                    | KeyCode::Home
+                    | KeyCode::End
+                    | KeyCode::Esc
+            ) || (self.active_panel == Panel::Diff
+                && matches!(
+                    key.code,
+                    KeyCode::PageDown
+                        | KeyCode::PageUp
+                        | KeyCode::Left
+                        | KeyCode::Right
+                        | KeyCode::Char('h' | 'l')
+                ))
+                || (self.active_panel == Panel::FileManager
+                    && matches!(
+                        key.code,
+                        KeyCode::Left
+                            | KeyCode::Right
+                            | KeyCode::Backspace
+                            | KeyCode::Char('h' | 'l' | '~' | '.' | '/')
+                    ))
+                || (self.active_panel != Panel::Branches && key.code == KeyCode::Enter);
+            let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+            let diff_scroll = ctrl
+                && self.active_panel == Panel::Diff
+                && matches!(key.code, KeyCode::Char('d' | 'u'));
+            if !(diff_scroll || (navigation && !ctrl)) {
+                return;
+            }
+        }
+        if self.pending_switch.is_none()
+            && key.modifiers.contains(KeyModifiers::CONTROL)
+            && key.code == KeyCode::Char('c')
+        {
             self.persist_open_commit_draft();
             self.should_quit = true;
             return;
         }
         if self.modal.is_some() {
             self.handle_modal_key(key);
+            return;
+        }
+        if key.code == KeyCode::Char('O')
+            && (self.pending_switch.is_some()
+                || self.active_panel != Panel::FileManager
+                || !self.file_manager.search_active)
+        {
+            self.modal = Some(ModalState::HookOutput { back: 0, column: 0 });
             return;
         }
         if self.active_panel == Panel::FileManager
@@ -1062,6 +1166,87 @@ impl App {
         });
     }
 
+    fn switch_branch(&mut self, target: String) {
+        if self.remote_worker.busy.is_some() {
+            self.set_toast(
+                "Wait for the remote operation before switching branches.",
+                false,
+            );
+            return;
+        }
+
+        let Some(hooks) = self
+            .branch_hooks
+            .get(&target)
+            .filter(|hooks| !hooks.is_empty())
+            .cloned()
+        else {
+            let result = checkout_for_switch(&self.runner, &target);
+            self.finish_branch_switch(&target, result);
+            return;
+        };
+
+        let runner = self.runner.clone();
+        let (tx, rx) = mpsc::sync_channel(128);
+        self.hook_output.clear();
+        self.last_click = None;
+        self.switch_stage = Some("Switching");
+        self.pending_switch = Some((target.clone(), Instant::now(), rx));
+        thread::spawn(move || {
+            let result = switch_with_hooks(&runner, &target, &hooks, &tx);
+            let _ = tx.send(SwitchUpdate::Finished(result));
+        });
+    }
+
+    fn push_hook_output(&mut self, line: String) {
+        const OUTPUT_LIMIT: usize = 256;
+        if self.hook_output.len() == OUTPUT_LIMIT {
+            self.hook_output.pop_front();
+        }
+        self.hook_output.push_back(line);
+        if let Some(ModalState::HookOutput { back, .. }) = &mut self.modal
+            && *back > 0
+        {
+            *back = (*back + 1).min(self.hook_output.len().saturating_sub(1));
+        }
+    }
+
+    fn mark_branch_checked_out(&mut self, target: &str) {
+        self.current_branch = target.to_owned();
+        self.is_unborn = false;
+
+        let selected = self
+            .branches
+            .get(self.branch_selected)
+            .map(|br| br.name.clone());
+        for branch in &mut self.branches {
+            branch.is_current = branch.name == target;
+        }
+        self.branches
+            .sort_by(|a, b| b.is_current.cmp(&a.is_current).then(a.name.cmp(&b.name)));
+        if let Some(index) = self
+            .branches
+            .iter()
+            .position(|br| Some(&br.name) == selected.as_ref())
+        {
+            self.branch_selected = index;
+        }
+    }
+
+    fn finish_branch_switch(&mut self, target: &str, result: Result<()>) {
+        self.switch_stage = None;
+        // Discard any in-flight snapshot taken before checkout.
+        self.refresh_worker = RefreshWorker::new();
+        self.refresh_all();
+        match result {
+            Ok(()) => self.set_toast(format!("Switched to branch '{target}'"), false),
+            Err(err) if matches!(self.modal, Some(ModalState::HookOutput { .. })) => {
+                self.set_toast(err.to_string(), true);
+            }
+            Err(err) => self.show_error("Branch Switch Error", format!("{err:#}")),
+        }
+    }
+
     fn handle_branches_key(&mut self, key: KeyEvent) {
         match key.code {
             KeyCode::Char('j') | KeyCode::Down => {
@@ -1088,16 +1273,7 @@ impl App {
                     self.set_toast(format!("Already on branch '{}'", br.name), false);
                     return;
                 }
-                match branch::checkout_branch(&self.runner, &br.name) {
-                    Ok(()) => {
-                        self.refresh_all();
-                        self.set_toast(format!("Switched to branch '{}'", br.name), false);
-                    }
-                    Err(e) => self.show_error(
-                        "Checkout Branch Error",
-                        format!("{e}\n\nTip: Stash local changes with 's' in [2] Working Directory first."),
-                    ),
-                }
+                self.switch_branch(br.name);
             }
             KeyCode::Char('n') => {
                 self.modal = Some(ModalState::Input {
@@ -1342,6 +1518,25 @@ impl App {
         };
 
         match modal {
+            ModalState::HookOutput {
+                mut back,
+                mut column,
+            } => {
+                let max_back = self.hook_output.len().saturating_sub(1);
+                match key.code {
+                    KeyCode::Esc | KeyCode::Char('O' | 'q') => return,
+                    KeyCode::Up | KeyCode::Char('k') => back = (back + 1).min(max_back),
+                    KeyCode::Down | KeyCode::Char('j') => back = back.saturating_sub(1),
+                    KeyCode::PageUp => back = (back + 10).min(max_back),
+                    KeyCode::PageDown => back = back.saturating_sub(10),
+                    KeyCode::Home | KeyCode::Char('g') => back = max_back,
+                    KeyCode::End | KeyCode::Char('G') => back = 0,
+                    KeyCode::Left | KeyCode::Char('h') => column = column.saturating_sub(8),
+                    KeyCode::Right | KeyCode::Char('l') => column = column.saturating_add(8),
+                    _ => {}
+                }
+                self.modal = Some(ModalState::HookOutput { back, column });
+            }
             ModalState::Help | ModalState::Error { .. } => {
                 if matches!(
                     key.code,
@@ -1720,11 +1915,21 @@ impl App {
     }
 
     pub fn handle_mouse(&mut self, mouse: MouseEvent) {
+        let switching = self.pending_switch.is_some();
         let pos = Position::new(mouse.column, mouse.row);
 
         // If a modal is open, allow left-clicking to dismiss Help/Error modals;
         // ignore other mouse clicks so confirmations/inputs aren't accidentally triggered.
         if let Some(modal) = &self.modal {
+            if matches!(modal, ModalState::HookOutput { .. }) {
+                let key = match mouse.kind {
+                    MouseEventKind::ScrollUp => KeyCode::PageUp,
+                    MouseEventKind::ScrollDown => KeyCode::PageDown,
+                    _ => return,
+                };
+                self.handle_modal_key(KeyEvent::new(key, KeyModifiers::NONE));
+                return;
+            }
             if matches!(mouse.kind, MouseEventKind::Down(MouseButton::Left))
                 && matches!(modal, ModalState::Help | ModalState::Error { .. })
             {
@@ -1768,7 +1973,7 @@ impl App {
                         mouse.row,
                         self.working_files.len(),
                     ) {
-                        let is_double = self.register_click(Panel::WorkingDir, idx);
+                        let is_double = !switching && self.register_click(Panel::WorkingDir, idx);
                         self.working_selected = idx;
                         self.refresh_diff();
                         if is_double && let Some(file) = self.working_files.get(idx).cloned() {
@@ -1785,22 +1990,13 @@ impl App {
                         mouse.row,
                         self.branches.len(),
                     ) {
-                        let is_double = self.register_click(Panel::Branches, idx);
+                        let is_double = !switching && self.register_click(Panel::Branches, idx);
                         self.branch_selected = idx;
                         if is_double
                             && let Some(br) = self.branches.get(idx).cloned()
                             && !br.is_current
                         {
-                            match branch::checkout_branch(&self.runner, &br.name) {
-                                Ok(()) => {
-                                    self.refresh_all();
-                                    self.set_toast(
-                                        format!("Switched to branch '{}'", br.name),
-                                        false,
-                                    );
-                                }
-                                Err(e) => self.show_error("Checkout Branch Error", e.to_string()),
-                            }
+                            self.switch_branch(br.name);
                         }
                     }
                 } else if self.layout.commits_panel.contains(pos) {

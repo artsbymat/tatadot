@@ -1,9 +1,13 @@
-use std::io::Write;
+use std::io::{BufRead, BufReader, Read, Write};
+use std::path::Path;
 use std::process::{Command, Stdio};
-use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::mpsc::{self, Receiver, Sender, SyncSender};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use anyhow::{Context, Result as AnyResult, ensure};
+
+use crate::config::SwitchHooks;
 use crate::git::branch::{self, BranchInfo};
 use crate::git::commit::{self, CommitEntry, StashEntry};
 use crate::git::diff::{self, DiffContent};
@@ -82,6 +86,152 @@ impl Default for RemoteWorker {
     fn default() -> Self {
         Self::new()
     }
+}
+
+pub enum SwitchUpdate {
+    Stage(&'static str),
+    CheckedOut,
+    Output(String),
+    Finished(AnyResult<()>),
+}
+
+pub fn switch_with_hooks(
+    runner: &GitRunner,
+    target: &str,
+    hooks: &SwitchHooks,
+    updates: &SyncSender<SwitchUpdate>,
+) -> AnyResult<()> {
+    let source = runner.run_bare_raw(&["symbolic-ref", "--quiet", "HEAD"])?;
+    let source = source
+        .stdout
+        .trim_end()
+        .strip_prefix("refs/heads/")
+        .unwrap_or("");
+    if source == target {
+        return Ok(());
+    }
+
+    if let Some(path) = &hooks.pre_switch {
+        let _ = updates.send(SwitchUpdate::Stage("Pre-hook"));
+        run_switch_hook(runner, path, source, target, updates)
+            .context("Pre-switch hook failed. Checkout was canceled.")?;
+    }
+
+    // Checkout can replace an ignored script in a home-directory work-tree.
+    let post_script = hooks.post_switch.as_deref().map(|path| {
+        let contents = read_hook_script(path);
+        (path, contents)
+    });
+
+    let _ = updates.send(SwitchUpdate::Stage("Checkout"));
+    checkout_for_switch(runner, target)?;
+    let _ = updates.send(SwitchUpdate::CheckedOut);
+
+    if let Some((path, contents)) = post_script {
+        let _ = updates.send(SwitchUpdate::Stage("Post-hook"));
+        (|| {
+            ensure!(
+                contents? == read_hook_script(path)?,
+                "Hook script changed during checkout: {}",
+                path.display()
+            );
+            run_switch_hook(runner, path, source, target, updates)
+        })()
+        .with_context(|| format!("Switched to '{target}', but the post-switch hook failed."))?;
+    }
+    Ok(())
+}
+
+pub fn checkout_for_switch(runner: &GitRunner, target: &str) -> AnyResult<()> {
+    branch::checkout_branch(runner, target).with_context(|| {
+        if runner.current_branch().0 == target {
+            format!("Branch '{target}' is active, but Git reported a checkout error.")
+        } else {
+            "Checkout failed. Stash conflicting local changes first if Git reports an overwrite."
+                .into()
+        }
+    })
+}
+
+fn read_hook_script(path: &Path) -> AnyResult<Vec<u8>> {
+    ensure!(
+        path.is_absolute(),
+        "Hook path must be absolute: {}",
+        path.display()
+    );
+    ensure!(
+        path.is_file(),
+        "Hook must be an existing file: {}",
+        path.display()
+    );
+    std::fs::read(path).with_context(|| format!("Could not read hook '{}'", path.display()))
+}
+
+fn run_switch_hook(
+    runner: &GitRunner,
+    path: &Path,
+    source: &str,
+    target: &str,
+    updates: &SyncSender<SwitchUpdate>,
+) -> AnyResult<()> {
+    ensure!(
+        path.is_absolute(),
+        "Hook path must be absolute: {}",
+        path.display()
+    );
+    let mut child = Command::new(path)
+        .args([source, target])
+        .current_dir(&runner.work_tree)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .with_context(|| format!("Could not run hook '{}'", path.display()))?;
+    let stdout = child.stdout.take().expect("hook stdout is piped");
+    let stderr = child.stderr.take().expect("hook stderr is piped");
+    let (status, stdout, stderr) = thread::scope(|scope| {
+        let stdout = scope.spawn(|| stream_hook_output(stdout, "", updates));
+        let stderr = scope.spawn(|| stream_hook_output(stderr, "stderr: ", updates));
+        let status = child.wait();
+        (status, stdout.join().unwrap(), stderr.join().unwrap())
+    });
+
+    let status = status.with_context(|| format!("Could not wait for hook '{}'", path.display()))?;
+    let stdout = stdout.context("Could not read hook stdout")?;
+    let stderr = stderr.context("Could not read hook stderr")?;
+    let details = if stderr.is_empty() { stdout } else { stderr };
+    ensure!(
+        status.success(),
+        "Hook '{}' failed ({status}). {details}",
+        path.display()
+    );
+    Ok(())
+}
+
+fn stream_hook_output(
+    pipe: impl Read,
+    prefix: &str,
+    updates: &SyncSender<SwitchUpdate>,
+) -> std::io::Result<String> {
+    let mut reader = BufReader::new(pipe);
+    let mut bytes = Vec::new();
+    let mut last_line = String::new();
+    // Cap chunks even if the script writes a very long line without a newline.
+    while (&mut reader).take(4096).read_until(b'\n', &mut bytes)? != 0 {
+        let output = String::from_utf8_lossy(&bytes);
+        let line = crate::git::sanitize_terminal_text(
+            output
+                .strip_suffix('\n')
+                .unwrap_or(&output)
+                .trim_end_matches('\r'),
+        );
+        if !line.trim().is_empty() {
+            last_line.clone_from(&line);
+        }
+        let _ = updates.send(SwitchUpdate::Output(format!("{prefix}{line}")));
+        bytes.clear();
+    }
+    Ok(last_line)
 }
 
 /// Snapshot collected asynchronously in a background thread so Working Directory,

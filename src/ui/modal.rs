@@ -15,6 +15,9 @@ use crate::ui::{
 pub fn render(frame: &mut Frame, app: &App, modal: &ModalState, area: Rect) {
     match modal {
         ModalState::Help => render_help(frame, area),
+        ModalState::HookOutput { back, column } => {
+            render_hook_output(frame, app, *back, *column, area);
+        }
         ModalState::Error { title, message } => render_error(frame, title, message, area),
         ModalState::Commit {
             summary,
@@ -38,6 +41,39 @@ pub fn render(frame: &mut Frame, app: &App, modal: &ModalState, area: Rect) {
         } => render_confirm(frame, title, question, command_preview, note, *is_warning, area),
         ModalState::StashManager { selected } => render_stash_manager(frame, app, *selected, area),
     }
+}
+
+fn render_hook_output(frame: &mut Frame, app: &App, back: usize, column: u16, area: Rect) {
+    let rect = centered_rect(85, area.height.saturating_sub(6), area);
+    let title = match app.switch_stage {
+        Some(stage) => format!("Hook output · {stage}"),
+        None => "Hook output".to_string(),
+    };
+    let block = popup_block(&title, ACCENT_CYAN).title_bottom(
+        Line::from(" ↑/↓ Scroll · ←/→ Pan · End Follow · Esc Close ").right_aligned(),
+    );
+    let inner = block.inner(rect);
+    frame.render_widget(Clear, rect);
+    frame.render_widget(block, rect);
+
+    let end = app.hook_output.len().saturating_sub(back);
+    let start = end.saturating_sub(usize::from(inner.height));
+    let lines = if app.hook_output.is_empty() {
+        vec![Line::styled(
+            "No hook output yet.",
+            Style::default().fg(FG_MUTED),
+        )]
+    } else {
+        (start..end)
+            .map(|index| Line::raw(app.hook_output[index].as_str()))
+            .collect()
+    };
+    frame.render_widget(
+        Paragraph::new(lines)
+            .style(Style::default().bg(BG_MAIN).fg(FG_TEXT))
+            .scroll((0, column)),
+        inner,
+    );
 }
 
 fn popup_block<'a>(title: &str, border_color: Color) -> Block<'a> {
@@ -553,6 +589,7 @@ fn render_help(frame: &mut Frame, area: Rect) {
         Line::from("  j/k, g/G   Cursor down/up, top/bottom"),
         Line::from("  p / P / f  Pull / Push / Fetch"),
         Line::from("  R / F5     Refresh git & fs state"),
+        Line::from("  O          Hook output"),
         Line::from("  ? / q      Help / Quit"),
         Line::from(""),
         Line::from(Span::styled(

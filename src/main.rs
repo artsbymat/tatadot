@@ -16,7 +16,7 @@ use ratatui::backend::CrosstermBackend;
 
 use tatadot::app::App;
 use tatadot::cli::{Cli, Commands};
-use tatadot::config::{Config, resolve_path_against, shorten_home};
+use tatadot::config::{BranchHooks, Config, resolve_path_against, shorten_home};
 use tatadot::git;
 use tatadot::git::setup::{
     CloneOptions, InitOptions, clone_bare_repo, detect_device_branch_name, init_bare_repo,
@@ -190,7 +190,18 @@ fn main() -> Result<()> {
         cli.work_tree.as_deref(),
     )?;
 
-    launch_tui(resolved, config.ui)
+    let branch_hooks = config
+        .repos
+        .into_iter()
+        .find(|repo| {
+            repo.name == resolved.name
+                && repo.work_tree == resolved.work_tree
+                && repo.bare_repo == resolved.bare_repo
+        })
+        .map(|repo| repo.branch_hooks)
+        .unwrap_or_default();
+
+    launch_tui(resolved, config.ui, branch_hooks)
 }
 
 fn run_init(opts: InitOptions, config: &mut Config) -> Result<()> {
@@ -247,6 +258,7 @@ fn prompt_confirm_init(bare_path: &Path, auto_branch: &str) -> Result<bool> {
 fn launch_tui(
     resolved: tatadot::config::ResolvedRepo,
     ui: tatadot::config::UiConfig,
+    branch_hooks: BranchHooks,
 ) -> Result<()> {
     // Install panic hook to guarantee terminal restoration even on panic
     let orig_hook = std::panic::take_hook();
@@ -274,6 +286,7 @@ fn launch_tui(
     terminal.clear()?;
 
     let mut app = App::new(resolved, ui.show_hidden);
+    app.branch_hooks = branch_hooks;
     app.recursive_search = ui.recursive_search;
     app.recursive_search_scope = ui.recursive_search_scope;
     let run_res = app.run_event_loop(&mut terminal);

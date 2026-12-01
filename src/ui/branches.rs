@@ -25,6 +25,11 @@ pub fn render(frame: &mut Frame, app: &mut App, area: Rect, active: bool) {
         return;
     }
 
+    let show_hooks = app.branches.iter().any(|br| {
+        app.branch_hooks
+            .get(&br.name)
+            .is_some_and(|hooks| !hooks.is_empty())
+    });
     let items: Vec<ListItem> = app
         .branches
         .iter()
@@ -38,10 +43,20 @@ pub fn render(frame: &mut Frame, app: &mut App, area: Rect, active: bool) {
                 Style::default().fg(FG_TEXT)
             };
 
-            let mut spans = vec![
-                Span::styled(prefix, name_style),
-                Span::styled(format!("{:<22}", br.name), name_style),
-            ];
+            let mut spans = vec![Span::styled(prefix, name_style)];
+            if show_hooks {
+                let badge = if app
+                    .branch_hooks
+                    .get(&br.name)
+                    .is_some_and(|hooks| !hooks.is_empty())
+                {
+                    "[hook] "
+                } else {
+                    "       "
+                };
+                spans.push(Span::styled(badge, Style::default().fg(ACCENT_CYAN)));
+            }
+            spans.push(Span::styled(format!("{:<22}", br.name), name_style));
 
             if let Some(up) = &br.upstream {
                 spans.push(Span::styled(

@@ -159,6 +159,42 @@ tatadot init -r "$HOME/.local/share/tatadot/nvim.git" \
 
 To unregister that project, run `tatadot remove nvim-config`. Its files, history, and bare repo stay on disk. Run `tatadot list` to confirm which aliases are registered.
 
+### Branch switch hooks
+
+Add this table under the appropriate `[[repos]]` entry. Tatadot matches the destination branch by its exact name.
+
+```toml
+[repos.branch_hooks."cachyos-lenovo/hyprland-minimalist"]
+pre_switch = "/home/alex/.config/tatadot/hooks/check-minimalist.sh"
+post_switch = "/home/alex/.config/tatadot/hooks/reload-hyprland.sh"
+```
+
+The **Branches** panel shows `[hook]` when either script is configured. When you switch with Enter, Space, or a double-click, Tatadot runs each script in the work-tree with the source branch as its first argument (empty for detached HEAD) and the destination as its second. Tatadot waits for `pre_switch` to succeed before checking out and runs `post_switch` after a successful checkout. The active branch indicator updates as soon as checkout succeeds, while `post_switch` can still be running. If `post_switch` fails, the destination branch stays active.
+
+Use absolute paths to trusted executable scripts that are untracked on every branch. If your dotfiles already track `config.toml`, point `TATADOT_CONFIG` to a separate, untracked config file and put the hook settings there. Changes to the config file take effect after restarting Tatadot.
+
+Scripts run without interactive input or a timeout. While Tatadot waits, the footer spinner shows the current stage and the time since that stage started. Redirect stdout and stderr if a hook starts a long-running background process such as Waybar.
+
+Press uppercase `O` to open **Hook output** during or after the switch. The popup keeps the latest 256 lines from the most recent hooked switch, including stderr. Use the arrow keys or mouse wheel to scroll, `End` to follow new output, and `Esc` to close. You can still navigate the panels while the hook runs. Operations that can change the repo become available again after the switch finishes.
+
+For a quick test, save this script as `~/.config/tatadot/hooks/test-post-switch.sh`. Set `post_switch` to its absolute path. Omit `pre_switch` if you only want to test the post-switch hook.
+
+```sh
+#!/bin/sh
+set -eu
+
+cache_dir=${XDG_CACHE_HOME:-"$HOME/.cache"}/tatadot
+mkdir -p "$cache_dir"
+printf 'post-switch %s -> %s\n' "${1:-detached HEAD}" "$2" | tee -a "$cache_dir/switch-test.log"
+```
+
+```sh
+chmod +x "$HOME/.config/tatadot/hooks/test-post-switch.sh"
+tail -F "${XDG_CACHE_HOME:-$HOME/.cache}/tatadot/switch-test.log"
+```
+
+Switch to the configured branch. The log should show the source and destination. Switch to a branch without a hook and the log should stay unchanged.
+
 ## Using the TUI
 
 Keys are case-sensitive. Press `1` through `5` to focus a panel, `Tab` or `Shift+Tab` to cycle between panels, and `H` or `L` to move between columns. In lists, use `j` and `k` or the arrow keys. `g` and `G` jump to the top and bottom. Press `?` for help, `R` or `F5` to refresh after changes outside the TUI, and `q` or `Ctrl+C` to quit.

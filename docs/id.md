@@ -159,6 +159,42 @@ tatadot init -r "$HOME/.local/share/tatadot/nvim.git" \
 
 Jalankan `tatadot remove nvim-config` untuk menghapus pendaftarannya. File, riwayat, dan bare repo tetap ada di disk. Jalankan `tatadot list` untuk memeriksa daftar proyek.
 
+### Hook perpindahan branch
+
+Tambahkan tabel di bawah entri `[[repos]]` proyek yang sesuai. Nama branch tujuan dicocokkan persis.
+
+```toml
+[repos.branch_hooks."cachyos-lenovo/hyprland-minimalist"]
+pre_switch = "/home/alex/.config/tatadot/hooks/check-minimalist.sh"
+post_switch = "/home/alex/.config/tatadot/hooks/reload-hyprland.sh"
+```
+
+Panel **Branches** menampilkan `[hook]` jika salah satu skrip dikonfigurasi. Saat pindah lewat Enter, Space, atau klik ganda, Tatadot menjalankan skrip dari work-tree dengan branch asal sebagai argumen pertama (kosong saat detached HEAD) dan branch tujuan sebagai argumen kedua. Tatadot menunggu `pre_switch` berhasil sebelum checkout dan menjalankan `post_switch` setelah checkout berhasil. Tanda branch aktif berubah begitu checkout berhasil, termasuk saat `post_switch` masih berjalan. Jika `post_switch` gagal, branch tujuan tetap aktif.
+
+Gunakan path absolut ke skrip executable tepercaya yang tidak dilacak oleh branch mana pun. Jika repo dotfiles sudah melacak `config.toml`, arahkan `TATADOT_CONFIG` ke file konfigurasi terpisah yang tidak dilacak dan simpan pengaturan hook di sana. Buka ulang Tatadot setelah mengubah konfigurasi.
+
+Skrip berjalan tanpa input interaktif atau batas waktu. Selama Tatadot menunggu, spinner di baris bawah menampilkan tahap yang sedang berjalan dan waktu sejak tahap tersebut dimulai. Alihkan stdout dan stderr jika hook menyalakan proses latar belakang yang berjalan terus, seperti Waybar.
+
+Tekan `O` (huruf besar) untuk membuka **Hook output** saat hook berjalan atau setelah selesai. Popup menyimpan 256 baris terakhir dari perpindahan dengan hook, termasuk stderr. Gunakan tombol panah atau roda mouse untuk menggulir, `End` untuk mengikuti output terbaru, dan `Esc` untuk menutup. Navigasi panel tetap bisa dipakai selama hook berjalan. Operasi yang dapat mengubah repo tersedia kembali setelah perpindahan selesai.
+
+Untuk mencoba, simpan skrip ini sebagai `~/.config/tatadot/hooks/test-post-switch.sh`. Isi `post_switch` dengan path absolut skrip tersebut. Kosongkan entri `pre_switch` dengan menghapus barisnya jika hanya ingin menguji post-switch.
+
+```sh
+#!/bin/sh
+set -eu
+
+cache_dir=${XDG_CACHE_HOME:-"$HOME/.cache"}/tatadot
+mkdir -p "$cache_dir"
+printf 'post-switch %s -> %s\n' "${1:-detached HEAD}" "$2" | tee -a "$cache_dir/switch-test.log"
+```
+
+```sh
+chmod +x "$HOME/.config/tatadot/hooks/test-post-switch.sh"
+tail -F "${XDG_CACHE_HOME:-$HOME/.cache}/tatadot/switch-test.log"
+```
+
+Pindah ke branch yang dikonfigurasi. Log akan mencatat branch asal dan tujuan. Pindah ke branch tanpa hook untuk memastikan log tidak bertambah.
+
 ## Menggunakan TUI
 
 Huruf besar dan kecil menjalankan aksi yang berbeda. Tekan `1` sampai `5` untuk fokus ke panel tertentu, `Tab` atau `Shift+Tab` untuk berpindah panel, serta `H` atau `L` untuk berpindah kolom. Di daftar, gunakan `j` dan `k` atau tombol panah. `g` dan `G` menuju awal dan akhir daftar. Tekan `?` untuk bantuan, `R` atau `F5` untuk menyegarkan tampilan setelah perubahan dari luar TUI, serta `q` atau `Ctrl+C` untuk keluar.

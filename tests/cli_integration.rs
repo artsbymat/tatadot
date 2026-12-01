@@ -1115,3 +1115,251 @@ fn tatadot_config_env_overrides_xdg_config() {
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert!(stdout.contains("No repositories registered"));
 }
+
+#[cfg(unix)]
+#[test]
+fn branch_switch_hooks_follow_the_destination_and_report_failures() {
+    use std::os::unix::fs::PermissionsExt;
+    use std::time::{Duration, Instant};
+    use tatadot::config::SwitchHooks;
+
+    fn select_branch(app: &mut App, target: &str, key: KeyCode) {
+        app.branch_selected = app
+            .branches
+            .iter()
+            .position(|br| br.name == target)
+            .unwrap();
+        app.handle_key(KeyEvent::new(key, KeyModifiers::NONE));
+        wait_for_switch(app, target);
+    }
+
+    fn wait_for_switch(app: &mut App, target: &str) {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while app.switch_stage.is_some() {
+            assert!(Instant::now() < deadline, "switch to {target} timed out");
+            app.tick();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    let dir = tempdir().unwrap();
+    let wt = dir.path().join("home");
+    let bare = dir.path().join("repo.git");
+    fs::create_dir(&wt).unwrap();
+    assert!(
+        Command::new("git")
+            .args(["init", "--bare", "--initial-branch=current"])
+            .arg(&bare)
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
+    let runner = GitRunner::new(bare.clone(), wt.clone());
+    git_in(&bare, &wt, &["config", "user.name", "Tatadot Test"]);
+    git_in(&bare, &wt, &["config", "user.email", "test@example.com"]);
+    fs::write(wt.join("settings"), "current").unwrap();
+    git_in(&bare, &wt, &["add", "settings"]);
+    git_in(&bare, &wt, &["commit", "-m", "current configuration"]);
+    git_in(&bare, &wt, &["branch", "windows"]);
+    branch::create_branch(&runner, "minimalist").unwrap();
+    fs::write(wt.join("settings"), "minimalist").unwrap();
+    git_in(&bare, &wt, &["commit", "-am", "minimalist configuration"]);
+    branch::checkout_branch(&runner, "current").unwrap();
+
+    let pre = dir.path().join("pre");
+    let post = dir.path().join("post");
+    for (path, stage) in [(&pre, "pre"), (&post, "post")] {
+        fs::write(
+            path,
+            format!("#!/bin/sh\nprintf '%s %s %s %s\\n' {stage} \"$1\" \"$2\" \"$(cat settings)\" >> hook.log\n"),
+        ).unwrap();
+        fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    let mut config: Config = toml::from_str(&format!(
+        "[[repos]]\nname = 'test'\nwork_tree = '{}'\nbare_repo = '{}'\n[repos.branch_hooks.minimalist]\npre_switch = '{}'\npost_switch = '{}'\n",
+        wt.display(), bare.display(), pre.display(), post.display()
+    )).unwrap();
+    let mut registration = config.repos[0].clone();
+    registration.branch_hooks.clear();
+    config.upsert_repo(registration);
+    let config_path = dir.path().join("config.toml");
+    config.save_to(&config_path).unwrap();
+    let config: Config = toml::from_str(&fs::read_to_string(config_path).unwrap()).unwrap();
+    let mut app = App::new(
+        ResolvedRepo {
+            name: "test".into(),
+            work_tree: wt.clone(),
+            bare_repo: bare,
+        },
+        true,
+    );
+    app.branch_hooks = config.repos[0].branch_hooks.clone();
+    app.active_panel = Panel::Branches;
+
+    let mut terminal = Terminal::new(TestBackend::new(160, 40)).unwrap();
+    terminal.draw(|frame| ui::render(frame, &mut app)).unwrap();
+    let area = app.layout.branches_list;
+    let rendered: Vec<String> = (area.y..area.bottom())
+        .map(|y| {
+            (area.x..area.right())
+                .map(|x| terminal.backend().buffer()[(x, y)].symbol())
+                .collect()
+        })
+        .collect();
+    assert!(
+        rendered
+            .iter()
+            .any(|line| line.contains("[hook] minimalist"))
+    );
+    assert!(
+        rendered
+            .iter()
+            .any(|line| line.contains("windows") && !line.contains("[hook]"))
+    );
+
+    for (path, gate, message) in [
+        (&pre, "release-hook", "echo live stdout; echo live stderr >&2"),
+        (&post, "release-post-hook", "echo post-hook is running"),
+    ] {
+        let original = fs::read_to_string(path).unwrap();
+        fs::write(
+            path,
+            format!(
+                "{original}{message}\n\
+                 count=0\n\
+                 while [ ! -f {gate} ]; do\n\
+                     sleep 0.05\n\
+                     count=$((count + 1))\n\
+                     [ \"$count\" -lt 100 ] || exit 1\n\
+                 done\n"
+            ),
+        )
+        .unwrap();
+    }
+
+    app.branch_selected = app
+        .branches
+        .iter()
+        .position(|br| br.name == "minimalist")
+        .unwrap();
+    let press = |app: &mut App, key| app.handle_key(KeyEvent::new(key, KeyModifiers::NONE));
+    press(&mut app, KeyCode::Enter);
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while !app
+        .hook_output
+        .iter()
+        .any(|line| line == "stderr: live stderr")
+        || !app.hook_output.iter().any(|line| line == "live stdout")
+    {
+        assert!(
+            Instant::now() < deadline,
+            "output did not stream during pre-hook"
+        );
+        app.tick();
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(app.switch_stage, Some("Pre-hook"));
+    press(&mut app, KeyCode::Char('4'));
+    assert_eq!(app.active_panel, Panel::Commits);
+    press(&mut app, KeyCode::Char('3'));
+    app.branch_selected = app
+        .branches
+        .iter()
+        .position(|br| br.name == "windows")
+        .unwrap();
+    press(&mut app, KeyCode::Enter);
+    assert_eq!(runner.current_branch().0, "current");
+
+    press(&mut app, KeyCode::Char('O'));
+    terminal.draw(|frame| ui::render(frame, &mut app)).unwrap();
+    let screen = terminal
+        .backend()
+        .buffer()
+        .content
+        .iter()
+        .map(|cell| cell.symbol())
+        .collect::<String>();
+    assert!(screen.contains("Hook output · Pre-hook"));
+    assert!(screen.contains("live stdout") && screen.contains("stderr: live stderr"));
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while app.switch_elapsed().unwrap().as_secs() == 0 {
+        assert!(Instant::now() < deadline, "pre-hook timer did not advance");
+        app.tick();
+        std::thread::sleep(Duration::from_millis(10));
+    }
+
+    fs::write(wt.join("release-hook"), "").unwrap();
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while app.switch_stage != Some("Post-hook") {
+        assert!(Instant::now() < deadline, "post-hook did not start");
+        app.tick();
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(app.switch_elapsed().unwrap().as_secs(), 0);
+    assert_eq!(app.current_branch, "minimalist");
+    assert_eq!(app.active_branch_info().unwrap().name, "minimalist");
+    assert_eq!(app.branches[app.branch_selected].name, "windows");
+    press(&mut app, KeyCode::Esc);
+    terminal.draw(|frame| ui::render(frame, &mut app)).unwrap();
+    let area = app.layout.branches_list;
+    let first_row: String = (area.x..area.right())
+        .map(|x| terminal.backend().buffer()[(x, area.y)].symbol())
+        .collect();
+    assert!(first_row.contains("* [hook] minimalist"), "{first_row}");
+    press(&mut app, KeyCode::Char('O'));
+    fs::write(wt.join("release-post-hook"), "").unwrap();
+    wait_for_switch(&mut app, "minimalist");
+    assert!(matches!(app.modal, Some(ModalState::HookOutput { .. })));
+    press(&mut app, KeyCode::Esc);
+    assert_eq!(app.current_branch, "minimalist");
+    let log = "pre current minimalist current\npost current minimalist minimalist\n";
+    assert_eq!(fs::read_to_string(wt.join("hook.log")).unwrap(), log);
+    select_branch(&mut app, "windows", KeyCode::Char(' '));
+    assert_eq!(app.current_branch, "windows");
+    assert_eq!(fs::read_to_string(wt.join("hook.log")).unwrap(), log);
+
+    fs::write(&pre, "#!/bin/sh\necho missing dependency >&2\nexit 1\n").unwrap();
+    select_branch(&mut app, "minimalist", KeyCode::Enter);
+    assert_eq!(app.current_branch, "windows");
+    assert!(
+        matches!(app.modal.take(), Some(ModalState::Error { message, .. }) if message.contains("missing dependency"))
+    );
+    assert_eq!(fs::read_to_string(wt.join("hook.log")).unwrap(), log);
+
+    app.branch_hooks.insert(
+        "minimalist".into(),
+        SwitchHooks {
+            pre_switch: None,
+            post_switch: Some(post.clone()),
+        },
+    );
+    fs::write(wt.join("settings"), "local edit").unwrap();
+    select_branch(&mut app, "minimalist", KeyCode::Enter);
+    assert_eq!(app.current_branch, "windows");
+    assert!(matches!(app.modal.take(), Some(ModalState::Error { .. })));
+    assert_eq!(fs::read_to_string(wt.join("hook.log")).unwrap(), log);
+
+    fs::write(wt.join("settings"), "current").unwrap();
+    fs::write(&post, "#!/bin/sh\nexit 1\n").unwrap();
+    terminal.draw(|frame| ui::render(frame, &mut app)).unwrap();
+    let area = app.layout.branches_list;
+    let index = app
+        .branches
+        .iter()
+        .position(|br| br.name == "minimalist")
+        .unwrap();
+    let click = MouseEvent {
+        kind: MouseEventKind::Down(MouseButton::Left),
+        column: area.x + 1,
+        row: area.y + u16::try_from(index - app.br_list_state.offset()).unwrap(),
+        modifiers: KeyModifiers::NONE,
+    };
+    app.handle_mouse(click);
+    app.handle_mouse(click);
+    wait_for_switch(&mut app, "minimalist");
+    assert_eq!(app.current_branch, "minimalist");
+    assert!(
+        matches!(app.modal.take(), Some(ModalState::Error { message, .. }) if message.contains("Switched to 'minimalist'"))
+    );
+}

@@ -301,6 +301,7 @@ pub fn init_bare_repo(opts: InitOptions, config: &mut Config) -> Result<InitSumm
         work_tree,
         bare_repo: bare_canonical,
         default_branch: Some(branch.clone()),
+        branch_hooks: Default::default(),
     });
     config.save()?;
 
@@ -500,6 +501,7 @@ pub fn clone_bare_repo(opts: CloneOptions, config: &mut Config) -> Result<CloneS
         work_tree,
         bare_repo: bare_canonical,
         default_branch: Some(active_branch.clone()),
+        branch_hooks: Default::default(),
     });
     config.save()?;
 

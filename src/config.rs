@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
@@ -67,6 +68,22 @@ pub struct RepoEntry {
     pub bare_repo: PathBuf,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub default_branch: Option<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub branch_hooks: BranchHooks,
+}
+
+pub type BranchHooks = BTreeMap<String, SwitchHooks>;
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct SwitchHooks {
+    pub pre_switch: Option<PathBuf>,
+    pub post_switch: Option<PathBuf>,
+}
+
+impl SwitchHooks {
+    pub fn is_empty(&self) -> bool {
+        self.pre_switch.is_none() && self.post_switch.is_none()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -150,12 +167,18 @@ impl Config {
         format!("{slug}-repo")
     }
 
-    pub fn upsert_repo(&mut self, entry: RepoEntry) -> RepoEntry {
+    pub fn upsert_repo(&mut self, mut entry: RepoEntry) -> RepoEntry {
         if let Some(existing) = self.repos.iter_mut().find(|r| {
             r.name == entry.name
                 || (r.work_tree == entry.work_tree && r.bare_repo == entry.bare_repo)
         }) {
-            *existing = entry.clone();
+            if entry.branch_hooks.is_empty()
+                && existing.work_tree == entry.work_tree
+                && existing.bare_repo == entry.bare_repo
+            {
+                entry.branch_hooks = std::mem::take(&mut existing.branch_hooks);
+            }
+            *existing = entry;
             return existing.clone();
         }
         self.repos.push(entry.clone());
@@ -344,12 +367,14 @@ mod tests {
             work_tree: PathBuf::from("/home/user"),
             bare_repo: PathBuf::from("/home/user/.dotfiles"),
             default_branch: Some("cachyos-lenovo".into()),
+            branch_hooks: Default::default(),
         });
         cfg.upsert_repo(RepoEntry {
             name: "nvim-config".into(),
             work_tree: PathBuf::from("/home/user/.config/nvim"),
             bare_repo: PathBuf::from("/home/user/repos/nvim.git"),
             default_branch: Some("cachyos-lenovo".into()),
+            branch_hooks: Default::default(),
         });
 
         cfg.save_to(&cfg_path).unwrap();
@@ -388,12 +413,14 @@ mod tests {
             work_tree: PathBuf::from("/tmp/a"),
             bare_repo: PathBuf::from("/tmp/a/.dotfiles"),
             default_branch: None,
+            branch_hooks: Default::default(),
         });
         cfg.upsert_repo(RepoEntry {
             name: "b".into(),
             work_tree: PathBuf::from("/tmp/b"),
             bare_repo: PathBuf::from("/tmp/b/.dotfiles"),
             default_branch: None,
+            branch_hooks: Default::default(),
         });
         let removed = cfg.remove_repo("a");
         assert!(removed.is_some());

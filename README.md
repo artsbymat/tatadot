@@ -76,6 +76,12 @@ tatadot -r "$HOME/.dotfiles" "$HOME"
 
 Use `tatadot list` to see registered projects, `tatadot --help` for command syntax, and `?` for keybindings inside the TUI. The full guides cover local Git repositories, multiple projects, daily Git operations, and troubleshooting.
 
+## Branch switch hooks
+
+Use Git branches for alternate dotfile setups, such as two Hyprland configurations. In the **Branches** panel, `[hook]` marks destinations with a configured script. An optional `pre_switch` script must succeed before checkout. An optional `post_switch` script runs after checkout succeeds.
+
+See the hook configuration and test script in the [English guide](docs/en.md#branch-switch-hooks) or [panduan Bahasa Indonesia](docs/id.md#hook-perpindahan-branch).
+
 ## Publishing a release
 
 The release workflow runs when a stable version tag such as `v0.1.0` is pushed to GitHub. It tests the tagged source, builds a Linux x86_64 archive, and publishes it to GitHub Releases with `install.sh` and `SHA256SUMS`. An existing draft for the same tag is published after its assets are uploaded.
