@@ -8,12 +8,16 @@ use ratatui::backend::TestBackend;
 use tempfile::tempdir;
 
 use tatadot::app::{App, CommitField, ConfirmAction, DiffSource, ModalState, Panel};
-use tatadot::config::{Config, ResolvedRepo};
+use tatadot::config::{Config, ResolvedRepo, canonicalize_path};
 use tatadot::git::{GitRunner, branch, commit, diff, remote, status};
 use tatadot::ui;
 
 fn bin() -> &'static str {
     env!("CARGO_BIN_EXE_tatadot")
+}
+
+fn read_normalized(path: &Path) -> String {
+    fs::read_to_string(path).unwrap().replace("\r\n", "\n")
 }
 
 fn git_in(bare: &Path, wt: &Path, args: &[&str]) -> String {
@@ -162,7 +166,7 @@ fn init_multi_repo_list_and_remove_workflow() {
 #[test]
 fn unborn_head_tracking_unstage_commit_branch_and_untrack() {
     let dir = tempdir().unwrap();
-    let wt = fs::canonicalize(dir.path()).unwrap().join("home");
+    let wt = canonicalize_path(dir.path()).unwrap().join("home");
     fs::create_dir_all(&wt).unwrap();
     let cfg_path = dir.path().join("config.toml");
 
@@ -318,11 +322,11 @@ fn clone_sets_origin_fetch_refspec_and_backs_up_conflicts() {
 
     // Remote files checked out into work-tree
     assert_eq!(
-        fs::read_to_string(target_wt.join(".zshrc")).unwrap(),
+        read_normalized(&target_wt.join(".zshrc")),
         "# remote zshrc\n"
     );
     assert_eq!(
-        fs::read_to_string(target_wt.join(".config/nvim/init.lua")).unwrap(),
+        read_normalized(&target_wt.join(".config/nvim/init.lua")),
         "-- remote nvim\n"
     );
 
@@ -351,7 +355,7 @@ fn clone_sets_origin_fetch_refspec_and_backs_up_conflicts() {
 #[test]
 fn tui_renders_cleanly_across_panels_modals_and_small_terminal() {
     let dir = tempdir().unwrap();
-    let wt = fs::canonicalize(dir.path()).unwrap().join("home");
+    let wt = canonicalize_path(dir.path()).unwrap().join("home");
     fs::create_dir_all(&wt).unwrap();
     let cfg_path = dir.path().join("config.toml");
 
@@ -447,7 +451,7 @@ fn tui_renders_cleanly_across_panels_modals_and_small_terminal() {
 #[test]
 fn working_directory_and_diff_auto_refresh_on_external_file_change() {
     let dir = tempdir().unwrap();
-    let wt = fs::canonicalize(dir.path()).unwrap().join("home");
+    let wt = canonicalize_path(dir.path()).unwrap().join("home");
     fs::create_dir_all(&wt).unwrap();
     let cfg_path = dir.path().join("config.toml");
 
@@ -579,11 +583,11 @@ fn clone_without_branch_and_with_new_device_branch_both_populate_work_tree() {
         String::from_utf8_lossy(&out1.stderr)
     );
     assert_eq!(
-        fs::read_to_string(wt_default.join(".zshrc")).unwrap(),
+        read_normalized(&wt_default.join(".zshrc")),
         "# from remote\n"
     );
     assert_eq!(
-        fs::read_to_string(wt_default.join(".config/starship.toml")).unwrap(),
+        read_normalized(&wt_default.join(".config/starship.toml")),
         "add_newline = false\n"
     );
     // Working tree must be clean immediately after clone
@@ -617,7 +621,7 @@ fn clone_without_branch_and_with_new_device_branch_both_populate_work_tree() {
         String::from_utf8_lossy(&out2.stderr)
     );
     assert_eq!(
-        fs::read_to_string(wt_new.join(".zshrc")).unwrap(),
+        read_normalized(&wt_new.join(".zshrc")),
         "# from remote\n"
     );
     let r2 = GitRunner::new(wt_new.join(".dotfiles"), wt_new.clone());
@@ -980,7 +984,7 @@ fn commits_panel_drop_commit_rewrites_history_guards_root_and_aborts_on_conflict
     ));
     assert!(!bare.join("rebase-merge").exists());
     assert!(!bare.join("rebase-apply").exists());
-    assert_eq!(fs::read_to_string(wt.join(".zshrc")).unwrap(), "v3\n");
+    assert_eq!(read_normalized(&wt.join(".zshrc")), "v3\n");
 }
 
 #[test]

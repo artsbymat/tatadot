@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use anyhow::{Context, Result, bail};
 
 use crate::app::text_input::TextInput;
-use crate::config::{RecursiveSearch, RecursiveSearchScope};
+use crate::config::{RecursiveSearch, RecursiveSearchScope, canonicalize_path};
 use crate::git::GitRunner;
 use crate::git::status::{TrackedIndex, WorkingFile, ignored_paths};
 
@@ -64,8 +64,8 @@ pub struct FileManagerState {
 
 impl FileManagerState {
     pub fn new(work_tree: PathBuf, bare_repo: PathBuf, show_hidden: bool) -> Self {
-        let canonical_root = fs::canonicalize(&work_tree).unwrap_or_else(|_| work_tree.clone());
-        let bare_repo_canonical = fs::canonicalize(&bare_repo).unwrap_or_else(|_| bare_repo.clone());
+        let canonical_root = canonicalize_path(&work_tree).unwrap_or_else(|_| work_tree.clone());
+        let bare_repo_canonical = canonicalize_path(&bare_repo).unwrap_or_else(|_| bare_repo.clone());
         Self {
             work_tree: work_tree.clone(),
             bare_repo,
@@ -165,9 +165,9 @@ impl FileManagerState {
 
         let current = &self.current_dir;
         let relative = current.strip_prefix(&self.work_tree)?;
-        let root = fs::canonicalize(&self.work_tree)?;
+        let root = canonicalize_path(&self.work_tree)?;
         if !current.is_dir()
-            || fs::canonicalize(current)? != root.join(relative)
+            || canonicalize_path(current)? != root.join(relative)
             || current
                 .ancestors()
                 .take_while(|path| *path != self.work_tree)
@@ -235,7 +235,7 @@ impl FileManagerState {
 
     pub(super) fn reveal_search_path(&mut self, relative: &Path) -> Result<()> {
         let mut path = self.work_tree.clone();
-        let mut stack = vec![fs::canonicalize(&path)?];
+        let mut stack = vec![canonicalize_path(&path)?];
         let mut components = relative.components().peekable();
         while let Some(Component::Normal(name)) = components.next() {
             path.push(name);
@@ -261,7 +261,7 @@ impl FileManagerState {
             if !kind.is_dir() {
                 break;
             }
-            let canonical = fs::canonicalize(&path)?;
+            let canonical = canonicalize_path(&path)?;
             if canonical != stack.last().expect("stack starts at work tree").join(name) {
                 break;
             }
@@ -332,7 +332,7 @@ impl FileManagerState {
                 };
                 let is_symlink = sym_meta.file_type().is_symlink();
                 if is_symlink
-                    && fs::canonicalize(&abs_path).is_ok_and(|c| c == self.bare_repo_canonical)
+                    && canonicalize_path(&abs_path).is_ok_and(|c| c == self.bare_repo_canonical)
                 {
                     continue;
                 }
@@ -486,7 +486,7 @@ impl FileManagerState {
         }
 
         let target_canonical =
-            fs::canonicalize(&entry.abs_path).unwrap_or_else(|_| entry.abs_path.clone());
+            canonicalize_path(&entry.abs_path).unwrap_or_else(|_| entry.abs_path.clone());
         if self.dir_stack.contains(&target_canonical) {
             return Err(format!(
                 "Symlink loop prevented: '{}' points to an ancestor directory.",
@@ -648,7 +648,7 @@ mod tests {
     #[test]
     fn enforces_work_tree_boundary_and_hides_bare_repo_and_dotdot() {
         let dir = tempdir().unwrap();
-        let wt = fs::canonicalize(dir.path()).unwrap();
+        let wt = canonicalize_path(dir.path()).unwrap();
         let bare = wt.join(".dotfiles");
         fs::create_dir_all(&bare).unwrap();
         let sub = wt.join(".config");
@@ -680,7 +680,7 @@ mod tests {
     #[test]
     fn remembers_selected_position_when_returning_to_previous_directory() {
         let dir = tempdir().unwrap();
-        let wt = fs::canonicalize(dir.path()).unwrap();
+        let wt = canonicalize_path(dir.path()).unwrap();
         let bare = wt.join(".dotfiles");
         fs::create_dir_all(&bare).unwrap();
         fs::create_dir_all(wt.join("alpha")).unwrap();

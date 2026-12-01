@@ -6,7 +6,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result, bail};
 
-use crate::config::{Config, RepoEntry, resolve_path_against};
+use crate::config::{Config, RepoEntry, canonicalize_path, resolve_path_against};
 use crate::git::GitRunner;
 
 #[derive(Debug, Clone)]
@@ -184,8 +184,9 @@ pub fn ensure_info_exclude(bare_repo: &Path, work_tree: &Path) -> Result<bool> {
 
     let mut to_add: Vec<String> = Vec::new();
     if let Ok(rel) = bare_repo.strip_prefix(work_tree) {
-        let entry = format!("/{}", rel.to_string_lossy().trim_matches('/'));
-        let plain = rel.to_string_lossy().trim_matches('/').to_string();
+        let normalized = rel.to_string_lossy().replace('\\', "/");
+        let plain = normalized.trim_matches('/').to_string();
+        let entry = format!("/{plain}");
         if !plain.is_empty()
             && !existing_lines.contains(&entry.as_str())
             && !existing_lines.contains(&plain.as_str())
@@ -221,7 +222,7 @@ pub fn ensure_info_exclude(bare_repo: &Path, work_tree: &Path) -> Result<bool> {
 pub fn init_bare_repo(opts: InitOptions, config: &mut Config) -> Result<InitSummary> {
     let identity = resolve_git_identity(opts.name.as_deref(), opts.email.as_deref())?;
 
-    let work_tree = fs::canonicalize(&opts.work_tree).with_context(|| {
+    let work_tree = canonicalize_path(&opts.work_tree).with_context(|| {
         format!(
             "Work-tree directory '{}' does not exist",
             opts.work_tree.display()
@@ -264,7 +265,7 @@ pub fn init_bare_repo(opts: InitOptions, config: &mut Config) -> Result<InitSumm
         );
     }
 
-    let bare_canonical = fs::canonicalize(&bare_repo).unwrap_or(bare_repo);
+    let bare_canonical = canonicalize_path(&bare_repo).unwrap_or(bare_repo);
     let runner = GitRunner::new(bare_canonical.clone(), work_tree.clone());
 
     // Required local config: hide untracked files
@@ -326,7 +327,7 @@ pub fn clone_bare_repo(opts: CloneOptions, config: &mut Config) -> Result<CloneS
             )
         })?;
     }
-    let work_tree = fs::canonicalize(&opts.work_tree).with_context(|| {
+    let work_tree = canonicalize_path(&opts.work_tree).with_context(|| {
         format!(
             "Work-tree directory '{}' could not be resolved",
             opts.work_tree.display()
@@ -357,7 +358,7 @@ pub fn clone_bare_repo(opts: CloneOptions, config: &mut Config) -> Result<CloneS
         );
     }
 
-    let bare_canonical = fs::canonicalize(&bare_repo).unwrap_or(bare_repo);
+    let bare_canonical = canonicalize_path(&bare_repo).unwrap_or(bare_repo);
     let runner = GitRunner::new(bare_canonical.clone(), work_tree.clone());
 
     // Required config + remote tracking refspec so origin/* and ahead/behind work on bare repo

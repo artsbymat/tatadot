@@ -1,5 +1,6 @@
 use std::collections::BTreeMap;
 use std::fs;
+use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
@@ -227,7 +228,7 @@ impl Config {
         }
 
         let wt_raw = work_tree_arg.unwrap_or_else(|| Path::new("."));
-        let work_tree = fs::canonicalize(wt_raw).with_context(|| {
+        let work_tree = canonicalize_path(wt_raw).with_context(|| {
             format!("Work-tree directory '{}' does not exist", wt_raw.display())
         })?;
         if !work_tree.is_dir() {
@@ -236,7 +237,7 @@ impl Config {
 
         if let Some(repo_path) = repo_override {
             let bare_repo = resolve_path_against(&work_tree, repo_path);
-            let bare_canonical = fs::canonicalize(&bare_repo).unwrap_or(bare_repo);
+            let bare_canonical = canonicalize_path(&bare_repo).unwrap_or(bare_repo);
             if !git::is_valid_bare_repo(&bare_canonical) {
                 bail!(
                     "Bare repository '{}' does not exist or is not a valid git bare repository.",
@@ -351,10 +352,43 @@ fn sanitize_project_slug(input: &str) -> String {
     }
 }
 
+#[cfg(any(windows, test))]
+fn strip_windows_verbatim_str(s: &str) -> Option<String> {
+    if let Some(rest) = s.strip_prefix(r"\\?\UNC\") {
+        Some(format!(r"\\{rest}"))
+    } else {
+        s.strip_prefix(r"\\?\").map(str::to_string)
+    }
+}
+
+/// Canonicalize a path and strip Windows verbatim `\\?\` prefixes so external tools
+/// such as Git for Windows can use the returned path.
+pub fn canonicalize_path(path: &Path) -> io::Result<PathBuf> {
+    let canonical = fs::canonicalize(path)?;
+    #[cfg(windows)]
+    if let Some(stripped) = canonical.to_str().and_then(strip_windows_verbatim_str) {
+        return Ok(PathBuf::from(stripped));
+    }
+    Ok(canonical)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use tempfile::tempdir;
+
+    #[test]
+    fn strips_windows_verbatim_prefixes() {
+        assert_eq!(
+            strip_windows_verbatim_str(r"\\?\C:\Users\me\.dotfiles").as_deref(),
+            Some(r"C:\Users\me\.dotfiles")
+        );
+        assert_eq!(
+            strip_windows_verbatim_str(r"\\?\UNC\server\share\dotfiles").as_deref(),
+            Some(r"\\server\share\dotfiles")
+        );
+        assert_eq!(strip_windows_verbatim_str(r"C:\Users\me\.dotfiles"), None);
+    }
 
     #[test]
     fn round_trips_multi_repo_config() {

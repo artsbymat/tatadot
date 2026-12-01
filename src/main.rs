@@ -1,4 +1,3 @@
-use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
@@ -16,7 +15,9 @@ use ratatui::backend::CrosstermBackend;
 
 use tatadot::app::App;
 use tatadot::cli::{Cli, Commands};
-use tatadot::config::{BranchHooks, Config, resolve_path_against, shorten_home};
+use tatadot::config::{
+    BranchHooks, Config, canonicalize_path, resolve_path_against, shorten_home,
+};
 use tatadot::git;
 use tatadot::git::setup::{
     CloneOptions, InitOptions, clone_bare_repo, detect_device_branch_name, init_bare_repo,
@@ -133,7 +134,7 @@ fn main() -> Result<()> {
 
     if let Some(repo_arg) = &cli.repo {
         let wt_raw = cli.work_tree.clone().unwrap_or_else(|| PathBuf::from("."));
-        let wt_canon = fs::canonicalize(&wt_raw).with_context(|| {
+        let wt_canon = canonicalize_path(&wt_raw).with_context(|| {
             format!("Work-tree directory '{}' does not exist", wt_raw.display())
         })?;
         let target_bare = resolve_path_against(&wt_canon, repo_arg);

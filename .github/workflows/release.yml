@@ -12,7 +12,7 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  package:
+  validate:
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v6
@@ -37,20 +37,77 @@ jobs:
       - name: Test
         run: cargo +stable test --locked
 
-      - name: Build Linux x86_64 archive
+  package:
+    needs: validate
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: x86_64-unknown-linux-gnu
+            os: ubuntu-22.04
+            ext: tar.gz
+            bin: tatadot
+          - target: aarch64-unknown-linux-gnu
+            os: ubuntu-22.04
+            ext: tar.gz
+            bin: tatadot
+            cross_linker: aarch64-linux-gnu-gcc
+            cross_pkg: gcc-aarch64-linux-gnu libc6-dev-arm64-cross
+          - target: x86_64-apple-darwin
+            os: macos-latest
+            ext: tar.gz
+            bin: tatadot
+          - target: aarch64-apple-darwin
+            os: macos-latest
+            ext: tar.gz
+            bin: tatadot
+          - target: x86_64-pc-windows-msvc
+            os: windows-latest
+            ext: zip
+            bin: tatadot.exe
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Install cross-linker
+        if: matrix.cross_pkg != ''
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ${{ matrix.cross_pkg }}
+
+      - name: Set up Rust
         shell: bash
         run: |
-          cargo +stable build --release --locked --bin tatadot
+          rustup toolchain install stable --profile minimal
+          rustup target add --toolchain stable ${{ matrix.target }}
+
+      - name: Build release binary
+        shell: bash
+        env:
+          CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER: ${{ matrix.cross_linker }}
+        run: cargo +stable build --release --locked --target ${{ matrix.target }} --bin tatadot
+
+      - name: Package tar.gz archive
+        if: matrix.ext == 'tar.gz'
+        shell: bash
+        run: |
           mkdir -p dist
-          archive="tatadot-${GITHUB_REF_NAME}-x86_64-unknown-linux-gnu.tar.gz"
-          tar -czf "dist/$archive" -C target/release tatadot
-          cp install.sh dist/
-          cd dist
-          sha256sum "$archive" install.sh > SHA256SUMS
+          archive="tatadot-${GITHUB_REF_NAME}-${{ matrix.target }}.tar.gz"
+          tar -czf "dist/$archive" -C "target/${{ matrix.target }}/release" "${{ matrix.bin }}"
+
+      - name: Package zip archive
+        if: matrix.ext == 'zip'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          $archive = "tatadot-$env:GITHUB_REF_NAME-${{ matrix.target }}.zip"
+          Compress-Archive -Path "target/${{ matrix.target }}/release/${{ matrix.bin }}" -DestinationPath "dist/$archive"
 
       - uses: actions/upload-artifact@v6
         with:
-          name: release-assets
+          name: release-asset-${{ matrix.target }}
           path: dist/
           if-no-files-found: error
 
@@ -66,19 +123,27 @@ jobs:
 
       - uses: actions/download-artifact@v6
         with:
-          name: release-assets
+          pattern: release-asset-*
+          merge-multiple: true
           path: dist
 
-      - name: Verify release archive
-        working-directory: dist
-        run: sha256sum --check SHA256SUMS
+      - name: Generate and verify checksums
+        shell: bash
+        run: |
+          cp install.sh dist/
+          cd dist
+          shopt -s nullglob
+          files=(tatadot-*.tar.gz tatadot-*.zip install.sh)
+          LC_ALL=C sha256sum "${files[@]}" > SHA256SUMS
+          sha256sum --check SHA256SUMS
 
       - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
-          assets=(dist/tatadot-*.tar.gz dist/install.sh dist/SHA256SUMS)
+          shopt -s nullglob
+          assets=(dist/tatadot-*.tar.gz dist/tatadot-*.zip dist/install.sh dist/SHA256SUMS)
           if draft=$(gh release view "$GITHUB_REF_NAME" --json isDraft --jq .isDraft); then
             if [[ "$draft" == true ]]; then
               gh release upload "$GITHUB_REF_NAME" "${assets[@]}" --clobber
