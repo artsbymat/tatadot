@@ -1690,3 +1690,23 @@ close = ["x", "esc"]
     app.handle_key(KeyEvent::new(KeyCode::Char('Q'), KeyModifiers::SHIFT));
     assert!(app.should_quit);
 }
+
+#[test]
+fn bundled_default_config_matches_runtime_defaults() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("config.toml");
+    let cfg = Config::load_from(&path).expect("bundled config.toml must parse cleanly");
+    let defaults = tatadot::config::UiConfig::default();
+
+    assert_eq!(cfg.ui.show_hidden, defaults.show_hidden);
+    assert_eq!(cfg.ui.recursive_search, defaults.recursive_search);
+    assert_eq!(
+        cfg.ui.recursive_search_scope,
+        defaults.recursive_search_scope
+    );
+    assert_eq!(cfg.ui.theme.resolve(), tatadot::theme::Theme::default());
+    assert_eq!(
+        cfg.ui.keybinds.resolve(),
+        tatadot::keybinds::Keybinds::default()
+    );
+    assert!(cfg.repos.is_empty());
+}

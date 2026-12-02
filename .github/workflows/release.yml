@@ -95,7 +95,7 @@ jobs:
         run: |
           mkdir -p dist
           archive="tatadot-${GITHUB_REF_NAME}-${{ matrix.target }}.tar.gz"
-          tar -czf "dist/$archive" -C "target/${{ matrix.target }}/release" "${{ matrix.bin }}"
+          tar -czf "dist/$archive" -C "target/${{ matrix.target }}/release" "${{ matrix.bin }}" -C "$PWD" config.toml
 
       - name: Package zip archive
         if: matrix.ext == 'zip'
@@ -103,7 +103,7 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force -Path dist | Out-Null
           $archive = "tatadot-$env:GITHUB_REF_NAME-${{ matrix.target }}.zip"
-          Compress-Archive -Path "target/${{ matrix.target }}/release/${{ matrix.bin }}" -DestinationPath "dist/$archive"
+          Compress-Archive -Path "target/${{ matrix.target }}/release/${{ matrix.bin }}", "config.toml" -DestinationPath "dist/$archive"
 
       - uses: actions/upload-artifact@v6
         with:
@@ -130,10 +130,10 @@ jobs:
       - name: Generate and verify checksums
         shell: bash
         run: |
-          cp install.sh dist/
+          cp install.sh config.toml dist/
           cd dist
           shopt -s nullglob
-          files=(tatadot-*.tar.gz tatadot-*.zip install.sh)
+          files=(tatadot-*.tar.gz tatadot-*.zip install.sh config.toml)
           LC_ALL=C sha256sum "${files[@]}" > SHA256SUMS
           sha256sum --check SHA256SUMS
 
@@ -143,7 +143,7 @@ jobs:
         shell: bash
         run: |
           shopt -s nullglob
-          assets=(dist/tatadot-*.tar.gz dist/tatadot-*.zip dist/install.sh dist/SHA256SUMS)
+          assets=(dist/tatadot-*.tar.gz dist/tatadot-*.zip dist/install.sh dist/config.toml dist/SHA256SUMS)
           if draft=$(gh release view "$GITHUB_REF_NAME" --json isDraft --jq .isDraft); then
             if [[ "$draft" == true ]]; then
               gh release upload "$GITHUB_REF_NAME" "${assets[@]}" --clobber

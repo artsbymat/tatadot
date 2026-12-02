@@ -1,0 +1,269 @@
+# Default configuration for tatadot
+# Copy to ~/.config/tatadot/config.toml (or $XDG_CONFIG_HOME/tatadot/config.toml).
+# Every field is optional; omitted keys fall back to these defaults.
+
+[ui]
+show_hidden = true
+# Recursive file picker (Ctrl+F): "auto", "fzf", "skim", or "disabled"
+recursive_search = "auto"
+# Recursive search root: "root" (work-tree root) or "current" (active directory)
+recursive_search_scope = "root"
+
+# ---------------------------------------------------------------------------
+# Colorscheme
+# Supported values:
+# - Hex RGB: "#rrggbb" or "#rgb" (e.g. "#a6e3a1", "#f0a")
+# - ANSI names: "reset", "black", "red", "green", "yellow", "blue", "magenta",
+#   "cyan", "gray", "dark_gray", "light_red", "light_green", "light_yellow",
+#   "light_blue", "light_magenta", "light_cyan", "white"
+# - 256-color index: "0".."255"
+# ---------------------------------------------------------------------------
+[ui.theme]
+bg = "reset"
+fg = "reset"
+muted = "dark_gray"
+dim = "dark_gray"
+white = "white"
+border_active = "green"
+border_inactive = "dark_gray"
+title_active = "green"
+title_inactive = "yellow"
+counter_active = "green"
+counter_inactive = "dark_gray"
+# Leave selection_bg / selection_fg unset to keep adaptive defaults
+# (DarkGray bg on GUI terminals; high-contrast Black on Gray in Linux TTY).
+# selection_bg = "dark_gray"
+# selection_fg = "white"
+selection_inactive_bg = "reset"
+# selection_inactive_fg = "gray"
+
+# Base semantic accents (inherited by section elements below if not overridden)
+green = "green"
+yellow = "yellow"
+cyan = "cyan"
+blue = "blue"
+red = "red"
+magenta = "magenta"
+
+[ui.theme.header]
+bg = "reset"
+logo = "cyan"
+separator = "dark_gray"
+text = "reset"
+branch = "green"
+sync = "yellow"
+remote = "dark_gray"
+stash = "magenta"
+busy = "cyan"
+
+[ui.theme.footer]
+bg = "reset"
+hint = "blue"
+meta = "dark_gray"
+toast_ok = "green"
+toast_error = "red"
+switch_status = "cyan"
+
+[ui.theme.file_manager]
+subbar_bg = "reset"
+search_bg = "reset"
+search_query = "cyan"
+subbar_text = "dark_gray"
+dir = "blue"
+file = "white"
+ignored = "dark_gray"
+symlink = "dark_gray"
+badge_tracked = "cyan"
+badge_modified = "yellow"
+badge_staged = "green"
+badge_untracked = "dark_gray"
+badge_nested_git = "red"
+
+[ui.theme.working_dir]
+subbar_bg = "reset"
+subbar_text = "dark_gray"
+clean = "green"
+index_status = "green"
+worktree_status = "red"
+path = "reset"
+path_staged = "green"
+path_deleted = "red"
+additions = "green"
+deletions = "red"
+new_label = "yellow"
+
+[ui.theme.branches]
+current = "green"
+other = "reset"
+hook_badge = "cyan"
+upstream = "dark_gray"
+sync_clean = "green"
+sync_ahead = "cyan"
+sync_behind = "yellow"
+empty = "dark_gray"
+
+[ui.theme.commits]
+hash_pushed = "yellow"
+hash_unpushed = "red"
+subject = "reset"
+empty_title = "yellow"
+empty_hint = "dark_gray"
+graph = ["red", "yellow", "cyan", "green", "magenta", "blue"]
+authors = ["red", "yellow", "cyan", "magenta", "green"]
+
+[ui.theme.diff]
+bg = "reset"
+added = "green"
+removed = "red"
+hunk = "cyan"
+header = "yellow"
+file_header = "reset"
+meta = "dark_gray"
+context = "reset"
+line_number = "dark_gray"
+preview_header = "cyan"
+preview_dir = "blue"
+preview_file = "white"
+preview_notice = "yellow"
+scrollbar_thumb = "yellow"
+scrollbar_track = "dark_gray"
+
+[ui.theme.modal]
+bg = "reset"
+fg = "reset"
+border = "green"
+border_unfocused = "dark_gray"
+border_info = "cyan"
+border_warning = "yellow"
+border_error = "red"
+border_accent = "magenta"
+hint = "blue"
+prompt = "dark_gray"
+input_prefix = "green"
+input_hint = "yellow"
+command_preview = "cyan"
+confirm_ok = "green"
+confirm_cancel = "reset"
+summary_warn = "yellow"
+summary_over = "red"
+help_global = "green"
+help_file_manager = "yellow"
+help_working_dir = "cyan"
+help_git = "red"
+
+# ---------------------------------------------------------------------------
+# Keybinds
+# Each action accepts a single key ("q"), a list (["j", "down"]), or [] to disable.
+# Modifiers: "ctrl+...", "alt+...", "shift+..."
+# Special keys: "space", "enter", "esc", "tab", "shift+tab", "backspace",
+#   "delete", "insert", "up", "down", "left", "right", "home", "end",
+#   "pageup", "pagedown", "f1".."f24"
+# ---------------------------------------------------------------------------
+[ui.keybinds.global]
+quit = "q"
+force_quit = "ctrl+c"
+help = "?"
+hook_output = "O"
+panel_1 = "1"
+panel_2 = "2"
+panel_3 = "3"
+panel_4 = "4"
+panel_5 = "5"
+next_panel = "tab"
+prev_panel = "shift+tab"
+column_left = "H"
+column_right = "L"
+refresh = ["R", "f5"]
+fetch = "f"
+pull = "p"
+push = "P"
+
+[ui.keybinds.navigation]
+down = ["j", "down"]
+up = ["k", "up"]
+top = ["g", "home"]
+bottom = ["G", "end"]
+
+[ui.keybinds.file_manager]
+open = "enter"
+enter_dir = ["l", "right"]
+parent = ["backspace", "h", "left"]
+root = "~"
+toggle_hidden = "."
+search = "/"
+clear_search = "esc"
+search_confirm = "enter"
+search_cancel = "esc"
+recursive_search = "ctrl+f"
+track = ["space", "a"]
+untrack = "u"
+edit = "e"
+
+[ui.keybinds.working_dir]
+inspect_diff = "enter"
+toggle_stage = "space"
+toggle_stage_all = "a"
+commit = "c"
+commit_editor = "C"
+amend = "A"
+discard = "d"
+stash_push = "s"
+stash_manager = "S"
+edit = "e"
+
+[ui.keybinds.branches]
+checkout = ["space", "enter"]
+new = "n"
+rename = "r"
+delete = "d"
+force_delete = "D"
+merge = "M"
+
+[ui.keybinds.commits]
+inspect_diff = "enter"
+checkout = "space"
+copy_hash = "y"
+revert = "t"
+drop = "d"
+
+[ui.keybinds.diff]
+back = "esc"
+half_page_down = "ctrl+d"
+half_page_up = "ctrl+u"
+page_down = "pagedown"
+page_up = "pageup"
+scroll_left = ["h", "left"]
+scroll_right = ["l", "right"]
+
+[ui.keybinds.modal]
+close = ["esc", "enter", "q", "?"]
+confirm_yes = ["y", "Y", "enter"]
+confirm_no = ["n", "N", "esc"]
+input_confirm = "enter"
+input_cancel = "esc"
+commit_submit = "ctrl+s"
+commit_submit_summary = "enter"
+commit_toggle_field = ["tab", "shift+tab"]
+commit_close = "esc"
+stash_close = ["esc", "q"]
+stash_apply = "space"
+stash_pop = "g"
+stash_drop = "d"
+hook_close = ["esc", "O", "q"]
+hook_page_up = "pageup"
+hook_page_down = "pagedown"
+hook_left = ["h", "left"]
+hook_right = ["l", "right"]
+
+# ---------------------------------------------------------------------------
+# Registered repositories (managed automatically by `tatadot init` / `clone`)
+# ---------------------------------------------------------------------------
+# [[repos]]
+# name = "home-dotfiles"
+# work_tree = "/home/alex"
+# bare_repo = "/home/alex/.dotfiles"
+# default_branch = "cachyos-lenovo"
+#
+# [repos.branch_hooks."cachyos-lenovo/hyprland-minimalist"]
+# pre_switch = "/home/alex/.config/tatadot/hooks/check-minimalist.sh"
+# post_switch = "/home/alex/.config/tatadot/hooks/reload-hyprland.sh"

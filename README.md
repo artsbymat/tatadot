@@ -90,7 +90,7 @@ See the hook configuration and test script in the [English guide](docs/en.md#bra
 
 ## Publishing a release
 
-The release workflow runs when a stable version tag such as `v0.2.1` is pushed to GitHub. It tests the tagged source, builds release archives for Linux (`x86_64`, `aarch64`), macOS (`x86_64`, `aarch64`), and Windows (`x86_64`), and publishes them to GitHub Releases with `install.sh` and `SHA256SUMS`. An existing draft for the same tag is published after its assets are uploaded.
+The release workflow runs when a stable version tag such as `v0.2.1` is pushed to GitHub. It tests the tagged source, builds release archives for Linux (`x86_64`, `aarch64`), macOS (`x86_64`, `aarch64`), and Windows (`x86_64`), and publishes them to GitHub Releases with `install.sh`, the default `config.toml`, and `SHA256SUMS`. An existing draft for the same tag is published after its assets are uploaded.
 
 Commit the release workflow and version changes before tagging. The tag must match the version in `Cargo.toml` and `Cargo.lock`.
 
