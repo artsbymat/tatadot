@@ -119,16 +119,23 @@ Agar pasangan yang sudah ada muncul di `tatadot list` dan bisa dibuka dengan nam
 
 ## Konfigurasi
 
-tatadot membaca `$XDG_CONFIG_HOME/tatadot/config.toml`, atau `~/.config/tatadot/config.toml` jika `XDG_CONFIG_HOME` belum diatur. Untuk menggunakan file lain dalam satu sesi, jalankan `export TATADOT_CONFIG="$HOME/tatadot-test.toml"` sebelum menjalankan tatadot. `init` dan `clone` menyimpan proyek ke file yang aktif. Jalankan `unset TATADOT_CONFIG` untuk kembali ke lokasi biasa.
+tatadot memisahkan pengaturan UI statis dari daftar repository dinamis per mesin ke dua file berbeda:
 
-Sediakan satu blok `[[repos]]` per proyek. Jika mengedit file yang sudah ada, pertahankan blok proyek lain serta bagian `[ui]` yang sudah ada. Tulis path absolut karena nilai TOML tidak mengekspansi variabel shell atau `~`.
+- **Konfigurasi UI (`config.toml`)**: `$XDG_CONFIG_HOME/tatadot/config.toml` (default `~/.config/tatadot/config.toml`). Menyimpan `[ui]`, `[ui.theme]`, dan `[ui.keybinds]`. tatadot tidak pernah menulis ulang file ini, sehingga aman dimasukkan ke repo dotfiles. Bisa diarahkan dengan `TATADOT_CONFIG`.
+- **Daftar repo (`repos.toml`)**: `$XDG_STATE_HOME/tatadot/repos.toml` (default `~/.local/state/tatadot/repos.toml` di Linux, direktori data lokal di macOS/Windows). Menyimpan `[[repos]]` dan `branch_hooks`, diperbarui otomatis oleh `init`, `clone`, dan `remove`. Bisa diarahkan dengan `TATADOT_REPOS` (atau otomatis mengikuti lokasi `TATADOT_CONFIG` saat variabel itu disetel). Entri `[[repos]]` lama di `config.toml` tetap terbaca otomatis sampai `repos.toml` dibuat.
+
+`config.toml`:
 
 ```toml
 [ui]
 show_hidden = true
 recursive_search = "auto"
 recursive_search_scope = "root"
+```
 
+`repos.toml` (tulis path absolut karena nilai TOML tidak mengekspansi variabel shell atau `~`):
+
+```toml
 [[repos]]
 name = "home-dotfiles"
 work_tree = "/home/alex"
@@ -285,7 +292,7 @@ Format tombol yang didukung:
 
 ### Hook perpindahan branch
 
-Tambahkan tabel di bawah entri `[[repos]]` proyek yang sesuai. Nama branch tujuan dicocokkan persis.
+Tambahkan tabel di bawah entri `[[repos]]` proyek yang sesuai pada `repos.toml`. Nama branch tujuan dicocokkan persis.
 
 ```toml
 [repos.branch_hooks."cachyos-lenovo/hyprland-minimalist"]
@@ -295,7 +302,7 @@ post_switch = "/home/alex/.config/tatadot/hooks/reload-hyprland.sh"
 
 Panel **Branches** menampilkan `[hook]` jika salah satu skrip dikonfigurasi. Saat pindah lewat Enter, Space, atau klik ganda, Tatadot menjalankan skrip dari work-tree dengan branch asal sebagai argumen pertama (kosong saat detached HEAD) dan branch tujuan sebagai argumen kedua. Tatadot menunggu `pre_switch` berhasil sebelum checkout dan menjalankan `post_switch` setelah checkout berhasil. Tanda branch aktif berubah begitu checkout berhasil, termasuk saat `post_switch` masih berjalan. Jika `post_switch` gagal, branch tujuan tetap aktif.
 
-Gunakan path absolut ke skrip executable tepercaya yang tidak dilacak oleh branch mana pun. Jika repo dotfiles sudah melacak `config.toml`, arahkan `TATADOT_CONFIG` ke file konfigurasi terpisah yang tidak dilacak dan simpan pengaturan hook di sana. Buka ulang Tatadot setelah mengubah konfigurasi.
+Gunakan path absolut ke skrip executable tepercaya yang tidak dilacak oleh branch mana pun. Karena `repos.toml` tersimpan di direktori state lokal di luar repo dotfiles, pengaturan hook tetap lokal per mesin. Buka ulang Tatadot setelah mengubah konfigurasi.
 
 Skrip berjalan tanpa input interaktif atau batas waktu. Selama Tatadot menunggu, spinner di baris bawah menampilkan tahap yang sedang berjalan dan waktu sejak tahap tersebut dimulai. Alihkan stdout dan stderr jika hook menyalakan proses latar belakang yang berjalan terus, seperti Waybar.
 

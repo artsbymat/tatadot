@@ -1194,7 +1194,7 @@ fn branch_switch_hooks_follow_the_destination_and_report_failures() {
     config.upsert_repo(registration);
     let config_path = dir.path().join("config.toml");
     config.save_to(&config_path).unwrap();
-    let config: Config = toml::from_str(&fs::read_to_string(config_path).unwrap()).unwrap();
+    let config = Config::load_from(&config_path).unwrap();
     let mut app = App::new(
         ResolvedRepo {
             name: "test".into(),
@@ -1709,4 +1709,79 @@ fn bundled_default_config_matches_runtime_defaults() {
         tatadot::keybinds::Keybinds::default()
     );
     assert!(cfg.repos.is_empty());
+}
+
+#[test]
+fn init_and_remove_store_repos_separately_without_modifying_config_toml() {
+    let dir = tempdir().unwrap();
+    let xdg_config = dir.path().join("xdg_config");
+    let xdg_state = dir.path().join("xdg_state");
+    let wt = dir.path().join("home");
+    fs::create_dir_all(xdg_config.join("tatadot")).unwrap();
+    fs::create_dir_all(&wt).unwrap();
+
+    let cfg_path = xdg_config.join("tatadot").join("config.toml");
+    let user_config = "# tracked in dotfiles\n[ui]\nshow_hidden = false\n";
+    fs::write(&cfg_path, user_config).unwrap();
+
+    let init = Command::new(bin())
+        .args([
+            "init",
+            "-r",
+            ".dotfiles",
+            "-b",
+            "cachyos-lenovo",
+            "-n",
+            "Rahmat",
+            "-e",
+            "r@example.com",
+            "-p",
+            "home-dot",
+        ])
+        .arg(&wt)
+        .env("XDG_CONFIG_HOME", &xdg_config)
+        .env("XDG_STATE_HOME", &xdg_state)
+        .env_remove("TATADOT_CONFIG")
+        .env_remove("TATADOT_REPOS")
+        .output()
+        .unwrap();
+    assert!(
+        init.status.success(),
+        "init failed: {}",
+        String::from_utf8_lossy(&init.stderr)
+    );
+
+    // config.toml must remain completely untouched.
+    assert_eq!(fs::read_to_string(&cfg_path).unwrap(), user_config);
+
+    // Dynamic [[repos]] must be written under XDG_STATE_HOME/tatadot/repos.toml.
+    let repos_path = xdg_state.join("tatadot").join("repos.toml");
+    assert!(repos_path.exists());
+    let repos_raw = fs::read_to_string(&repos_path).unwrap();
+    assert!(repos_raw.contains("home-dot"));
+
+    // `tatadot list` reads repos.toml and lists the registered project.
+    let list = Command::new(bin())
+        .arg("list")
+        .env("XDG_CONFIG_HOME", &xdg_config)
+        .env("XDG_STATE_HOME", &xdg_state)
+        .env_remove("TATADOT_CONFIG")
+        .env_remove("TATADOT_REPOS")
+        .output()
+        .unwrap();
+    assert!(list.status.success());
+    assert!(String::from_utf8_lossy(&list.stdout).contains("home-dot"));
+
+    // `tatadot remove` updates repos.toml while still leaving config.toml untouched.
+    let remove = Command::new(bin())
+        .args(["remove", "home-dot"])
+        .env("XDG_CONFIG_HOME", &xdg_config)
+        .env("XDG_STATE_HOME", &xdg_state)
+        .env_remove("TATADOT_CONFIG")
+        .env_remove("TATADOT_REPOS")
+        .output()
+        .unwrap();
+    assert!(remove.status.success());
+    assert_eq!(fs::read_to_string(&cfg_path).unwrap(), user_config);
+    assert!(!fs::read_to_string(&repos_path).unwrap().contains("home-dot"));
 }

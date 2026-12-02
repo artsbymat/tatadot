@@ -12,13 +12,28 @@ use crate::git;
 use crate::keybinds::KeybindsConfig;
 use crate::theme::ThemeConfig;
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[derive(Default)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Config {
     #[serde(default)]
     pub ui: UiConfig,
     #[serde(default)]
     pub repos: Vec<RepoEntry>,
+}
+
+#[derive(Serialize)]
+struct UiConfigFile<'a> {
+    ui: &'a UiConfig,
+}
+
+#[derive(Debug, Default, Serialize, Deserialize)]
+struct ReposFile {
+    #[serde(default)]
+    repos: Vec<RepoEntry>,
+}
+
+#[derive(Serialize)]
+struct ReposFileRef<'a> {
+    repos: &'a [RepoEntry],
 }
 
 
@@ -120,37 +135,119 @@ impl Config {
         bail!("Unable to determine config directory. Set XDG_CONFIG_HOME or TATADOT_CONFIG.")
     }
 
+    pub fn repos_path() -> Result<PathBuf> {
+        if let Ok(custom) = std::env::var("TATADOT_REPOS")
+            && !custom.trim().is_empty()
+        {
+            return Ok(PathBuf::from(custom));
+        }
+        if let Ok(custom_cfg) = std::env::var("TATADOT_CONFIG")
+            && !custom_cfg.trim().is_empty()
+        {
+            return Ok(Self::repos_path_for(Path::new(&custom_cfg)));
+        }
+        if let Ok(xdg_state) = std::env::var("XDG_STATE_HOME")
+            && !xdg_state.trim().is_empty()
+        {
+            return Ok(PathBuf::from(xdg_state).join("tatadot").join("repos.toml"));
+        }
+        if let Some(base) = BaseDirs::new() {
+            let state_root = base
+                .state_dir()
+                .unwrap_or_else(|| base.data_local_dir());
+            return Ok(state_root.join("tatadot").join("repos.toml"));
+        }
+        bail!("Unable to determine state directory. Set XDG_STATE_HOME or TATADOT_REPOS.")
+    }
+
+    /// Derive the companion repos file for an explicit config file path
+    /// (`config.toml` -> `repos.toml`, `<name>.toml` -> `<name>.repos.toml`).
+    pub fn repos_path_for(config_path: &Path) -> PathBuf {
+        let file_name = config_path
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or("config.toml");
+        let repos_name = if file_name == "config.toml" {
+            "repos.toml".to_string()
+        } else {
+            let stem = config_path
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .filter(|s| !s.is_empty())
+                .unwrap_or("tatadot");
+            format!("{stem}.repos.toml")
+        };
+        config_path.with_file_name(repos_name)
+    }
+
     pub fn load() -> Result<Self> {
-        let path = Self::config_path()?;
-        Self::load_from(&path)
+        let config_path = Self::config_path()?;
+        let repos_path = Self::repos_path()?;
+        Self::load_from_paths(&config_path, &repos_path)
     }
 
     pub fn load_from(path: &Path) -> Result<Self> {
-        if !path.exists() {
-            return Ok(Self::default());
+        let repos_path = Self::repos_path_for(path);
+        Self::load_from_paths(path, &repos_path)
+    }
+
+    pub fn load_from_paths(config_path: &Path, repos_path: &Path) -> Result<Self> {
+        let mut cfg = if config_path.exists() {
+            let raw = fs::read_to_string(config_path)
+                .with_context(|| format!("Failed to read config file {}", config_path.display()))?;
+            toml::from_str::<Config>(&raw)
+                .with_context(|| format!("Failed to parse config file {}", config_path.display()))?
+        } else {
+            Self::default()
+        };
+
+        if repos_path.exists() {
+            let raw = fs::read_to_string(repos_path)
+                .with_context(|| format!("Failed to read repos file {}", repos_path.display()))?;
+            let repos_file: ReposFile = toml::from_str(&raw)
+                .with_context(|| format!("Failed to parse repos file {}", repos_path.display()))?;
+            cfg.repos = repos_file.repos;
         }
-        let raw = fs::read_to_string(path)
-            .with_context(|| format!("Failed to read config file {}", path.display()))?;
-        let cfg: Config = toml::from_str(&raw)
-            .with_context(|| format!("Failed to parse config file {}", path.display()))?;
+
         Ok(cfg)
     }
 
+    /// Persist dynamic `[[repos]]` registrations to `repos.toml` without touching `config.toml`.
     pub fn save(&self) -> Result<PathBuf> {
-        let path = Self::config_path()?;
-        self.save_to(&path)?;
+        let path = Self::repos_path()?;
+        self.save_repos_to(&path)?;
         Ok(path)
     }
 
+    pub fn save_repos_to(&self, repos_path: &Path) -> Result<()> {
+        if let Some(parent) = repos_path.parent() {
+            fs::create_dir_all(parent).with_context(|| {
+                format!("Failed to create repos directory {}", parent.display())
+            })?;
+        }
+        let serialized = toml::to_string_pretty(&ReposFileRef { repos: &self.repos })
+            .context("Failed to serialize repos.toml")?;
+        fs::write(repos_path, serialized)
+            .with_context(|| format!("Failed to write repos file {}", repos_path.display()))?;
+        Ok(())
+    }
+
+    /// Save static UI settings to `path` and dynamic `[[repos]]` to its companion repos file.
     pub fn save_to(&self, path: &Path) -> Result<()> {
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent).with_context(|| {
                 format!("Failed to create config directory {}", parent.display())
             })?;
         }
-        let serialized = toml::to_string_pretty(self).context("Failed to serialize config.toml")?;
+        let serialized = toml::to_string_pretty(&UiConfigFile { ui: &self.ui })
+            .context("Failed to serialize config.toml")?;
         fs::write(path, serialized)
             .with_context(|| format!("Failed to write config file {}", path.display()))?;
+
+        let repos_path = Self::repos_path_for(path);
+        if !self.repos.is_empty() || repos_path.exists() {
+            self.save_repos_to(&repos_path)?;
+        }
         Ok(())
     }
 
@@ -213,7 +310,7 @@ impl Config {
                 .find(|r| r.name == project_name)
                 .ok_or_else(|| {
                     anyhow::anyhow!(
-                        "Project '{}' is not registered in config.toml. Run `tatadot list` to see available projects.",
+                        "Project '{}' is not registered in repos.toml. Run `tatadot list` to see available projects.",
                         project_name
                     )
                 })?;
@@ -420,12 +517,48 @@ mod tests {
         });
 
         cfg.save_to(&cfg_path).unwrap();
+        let cfg_raw = fs::read_to_string(&cfg_path).unwrap();
+        assert!(!cfg_raw.contains("[[repos]]"));
+        assert!(dir.path().join("repos.toml").exists());
+
         let loaded = Config::load_from(&cfg_path).unwrap();
         assert_eq!(loaded.repos.len(), 2);
         assert!(loaded.ui.show_hidden);
         assert_eq!(loaded.ui.recursive_search, RecursiveSearch::Auto);
         assert_eq!(loaded.repos[0].name, "home-dotfiles");
         assert_eq!(loaded.repos[1].name, "nvim-config");
+    }
+
+    #[test]
+    fn loads_legacy_repos_from_config_until_repos_file_exists() {
+        let dir = tempdir().unwrap();
+        let cfg_path = dir.path().join("config.toml");
+        let repos_path = dir.path().join("repos.toml");
+
+        let original_cfg = "# keep my comment\n[ui]\nshow_hidden = false\n\n[[repos]]\nname = \"legacy\"\nwork_tree = \"/tmp/wt\"\nbare_repo = \"/tmp/bare\"\n";
+        fs::write(&cfg_path, original_cfg).unwrap();
+
+        // Without repos.toml, legacy [[repos]] in config.toml still loads.
+        let mut cfg = Config::load_from_paths(&cfg_path, &repos_path).unwrap();
+        assert!(!cfg.ui.show_hidden);
+        assert_eq!(cfg.repos.len(), 1);
+        assert_eq!(cfg.repos[0].name, "legacy");
+
+        // Saving repos writes only repos.toml and leaves config.toml untouched.
+        cfg.upsert_repo(RepoEntry {
+            name: "fresh".into(),
+            work_tree: PathBuf::from("/tmp/wt2"),
+            bare_repo: PathBuf::from("/tmp/bare2"),
+            default_branch: None,
+            branch_hooks: Default::default(),
+        });
+        cfg.save_repos_to(&repos_path).unwrap();
+        assert_eq!(fs::read_to_string(&cfg_path).unwrap(), original_cfg);
+
+        // Once repos.toml exists, it takes precedence over legacy [[repos]].
+        let reloaded = Config::load_from_paths(&cfg_path, &repos_path).unwrap();
+        assert_eq!(reloaded.repos.len(), 2);
+        assert_eq!(reloaded.repos[1].name, "fresh");
     }
 
     #[test]

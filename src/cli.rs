@@ -33,7 +33,7 @@ pub struct Cli {
     #[arg(short = 'u', long = "remote", value_name = "URL")]
     pub remote: Option<String>,
 
-    /// Project/repository alias in ~/.config/tatadot/config.toml
+    /// Project/repository alias in repos.toml
     #[arg(short = 'p', long = "project", value_name = "NAME")]
     pub project: Option<String>,
 
@@ -58,9 +58,9 @@ pub enum Commands {
     Init(InitArgs),
     /// Clone and restore dotfiles from a remote bare repository (with automatic conflict backup)
     Clone(CloneArgs),
-    /// List all registered multi-project/multi-repository entries in config.toml
+    /// List all registered multi-project/multi-repository entries in repos.toml
     List,
-    /// Remove a project entry from config.toml (does not delete files or bare repo on disk)
+    /// Remove a project entry from repos.toml (does not delete files or bare repo on disk)
     Remove {
         /// Project alias name to unregister
         project: String,
@@ -89,7 +89,7 @@ pub struct InitArgs {
     #[arg(short = 'u', long = "remote", value_name = "URL")]
     pub remote: Option<String>,
 
-    /// Project alias name in config.toml
+    /// Project alias name in repos.toml
     #[arg(short = 'p', long = "project", value_name = "NAME")]
     pub project: Option<String>,
 
@@ -120,7 +120,7 @@ pub struct CloneArgs {
     #[arg(short = 'e', long = "email", value_name = "USER_EMAIL")]
     pub email: Option<String>,
 
-    /// Project alias name in config.toml
+    /// Project alias name in repos.toml
     #[arg(short = 'p', long = "project", value_name = "NAME")]
     pub project: Option<String>,
 

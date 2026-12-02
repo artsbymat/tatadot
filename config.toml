@@ -255,15 +255,6 @@ hook_page_down = "pagedown"
 hook_left = ["h", "left"]
 hook_right = ["l", "right"]
 
-# ---------------------------------------------------------------------------
-# Registered repositories (managed automatically by `tatadot init` / `clone`)
-# ---------------------------------------------------------------------------
-# [[repos]]
-# name = "home-dotfiles"
-# work_tree = "/home/alex"
-# bare_repo = "/home/alex/.dotfiles"
-# default_branch = "cachyos-lenovo"
-#
-# [repos.branch_hooks."cachyos-lenovo/hyprland-minimalist"]
-# pre_switch = "/home/alex/.config/tatadot/hooks/check-minimalist.sh"
-# post_switch = "/home/alex/.config/tatadot/hooks/reload-hyprland.sh"
+# Registered repositories (`[[repos]]`) are stored separately in
+# ~/.local/state/tatadot/repos.toml (or $XDG_STATE_HOME/tatadot/repos.toml)
+# so this file stays clean and portable in your dotfiles repository.

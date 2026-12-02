@@ -119,16 +119,23 @@ To add an existing pair to `tatadot list` and open it by alias, add a `[[repos]]
 
 ## Configuration
 
-tatadot reads `$XDG_CONFIG_HOME/tatadot/config.toml`, or `~/.config/tatadot/config.toml` when `XDG_CONFIG_HOME` is unset. To use a different file for a session, run `export TATADOT_CONFIG="$HOME/tatadot-test.toml"` before invoking tatadot. Both `init` and `clone` save their project to the active config file. To switch back to the usual file, run `unset TATADOT_CONFIG`.
+tatadot splits static UI preferences from dynamic per-machine repository registrations into two files:
 
-Use one `[[repos]]` block for each project. If you are editing an existing configuration, keep its other project blocks and its existing `[ui]` section. Use absolute paths as shown here. TOML values do not expand shell variables or `~`.
+- **UI config (`config.toml`)**: `$XDG_CONFIG_HOME/tatadot/config.toml` (defaults to `~/.config/tatadot/config.toml`). Stores `[ui]`, `[ui.theme]`, and `[ui.keybinds]`. tatadot never modifies this file, so it is safe to track in your dotfiles repository. Override with `TATADOT_CONFIG`.
+- **Registered repos (`repos.toml`)**: `$XDG_STATE_HOME/tatadot/repos.toml` (defaults to `~/.local/state/tatadot/repos.toml` on Linux, local app data on macOS/Windows). Stores `[[repos]]` and `branch_hooks`, updated automatically by `init`, `clone`, and `remove`. Override with `TATADOT_REPOS` (or automatically derived alongside `TATADOT_CONFIG` when that is set). Existing `[[repos]]` entries in a legacy `config.toml` still load automatically until `repos.toml` is created.
+
+`config.toml`:
 
 ```toml
 [ui]
 show_hidden = true
 recursive_search = "auto"
 recursive_search_scope = "root"
+```
 
+`repos.toml` (use absolute paths; TOML values do not expand shell variables or `~`):
+
+```toml
 [[repos]]
 name = "home-dotfiles"
 work_tree = "/home/alex"
@@ -285,7 +292,7 @@ Supported key names:
 
 ### Branch switch hooks
 
-Add this table under the appropriate `[[repos]]` entry. Tatadot matches the destination branch by its exact name.
+Add this table under the appropriate `[[repos]]` entry in `repos.toml`. Tatadot matches the destination branch by its exact name.
 
 ```toml
 [repos.branch_hooks."cachyos-lenovo/hyprland-minimalist"]
@@ -295,7 +302,7 @@ post_switch = "/home/alex/.config/tatadot/hooks/reload-hyprland.sh"
 
 The **Branches** panel shows `[hook]` when either script is configured. When you switch with Enter, Space, or a double-click, Tatadot runs each script in the work-tree with the source branch as its first argument (empty for detached HEAD) and the destination as its second. Tatadot waits for `pre_switch` to succeed before checking out and runs `post_switch` after a successful checkout. The active branch indicator updates as soon as checkout succeeds, while `post_switch` can still be running. If `post_switch` fails, the destination branch stays active.
 
-Use absolute paths to trusted executable scripts that are untracked on every branch. If your dotfiles already track `config.toml`, point `TATADOT_CONFIG` to a separate, untracked config file and put the hook settings there. Changes to the config file take effect after restarting Tatadot.
+Use absolute paths to trusted executable scripts that are untracked on every branch. Because `repos.toml` lives in the local state directory outside your dotfiles, hook definitions stay machine-local. Changes take effect after restarting Tatadot.
 
 Scripts run without interactive input or a timeout. While Tatadot waits, the footer spinner shows the current stage and the time since that stage started. Redirect stdout and stderr if a hook starts a long-running background process such as Waybar.
 

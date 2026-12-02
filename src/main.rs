@@ -89,14 +89,14 @@ fn main() -> Result<()> {
                         }
                     }
                 println!(
-                    "✓ Registered project '{}' in config.toml",
+                    "✓ Registered project '{}' in repos.toml",
                     summary.entry.name
                 );
                 return Ok(());
             }
             Commands::List => {
                 if config.repos.is_empty() {
-                    println!("No repositories registered in config.toml.");
+                    println!("No repositories registered in repos.toml.");
                     println!("Initialize one with: tatadot -r .dotfiles");
                 } else {
                     println!("{:<20} {:<20} {:<30} BARE REPO", "PROJECT", "BRANCH", "WORK-TREE");
@@ -117,13 +117,13 @@ fn main() -> Result<()> {
                 if let Some(removed) = config.remove_repo(&project) {
                     config.save()?;
                     println!(
-                        "✓ Unregistered project '{}' from config.toml (files and bare repo at '{}' were NOT deleted).",
+                        "✓ Unregistered project '{}' from repos.toml (files and bare repo at '{}' were NOT deleted).",
                         removed.name,
                         removed.bare_repo.display()
                     );
                 } else {
                     bail!(
-                        "Project '{}' not found in config.toml. Run `tatadot list` to view registered projects.",
+                        "Project '{}' not found in repos.toml. Run `tatadot list` to view registered projects.",
                         project
                     );
                 }
@@ -233,7 +233,7 @@ fn run_init(opts: InitOptions, config: &mut Config) -> Result<()> {
         println!("✓ Added remote origin: {url}");
     }
     println!(
-        "✓ Registered project '{}' (work-tree: {}) in config.toml",
+        "✓ Registered project '{}' (work-tree: {}) in repos.toml",
         summary.entry.name,
         summary.entry.work_tree.display()
     );
