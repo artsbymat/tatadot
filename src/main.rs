@@ -290,6 +290,7 @@ fn launch_tui(
     app.branch_hooks = branch_hooks;
     app.recursive_search = ui.recursive_search;
     app.recursive_search_scope = ui.recursive_search_scope;
+    app.theme = ui.theme.resolve();
     let run_res = app.run_event_loop(&mut terminal);
 
     let _ = disable_raw_mode();

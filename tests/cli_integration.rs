@@ -1468,3 +1468,103 @@ fn commits_track_and_render_pushed_vs_unpushed_status() {
     assert!(!no_upstream[1].is_pushed);
     assert!(no_upstream[2].is_pushed);
 }
+
+#[test]
+fn custom_theme_loads_from_config_round_trips_and_renders_elements() {
+    let dir = tempdir().unwrap();
+    let wt = canonicalize_path(dir.path()).unwrap().join("home");
+    let bare = wt.join(".dotfiles");
+    let cfg_path = dir.path().join("config.toml");
+    fs::create_dir_all(&wt).unwrap();
+
+    fs::write(
+        &cfg_path,
+        r##"
+[ui]
+show_hidden = true
+
+[ui.theme]
+bg = "#1e1e2e"
+border_active = "#a6e3a1"
+selection_bg = "#313244"
+selection_fg = "#cdd6f4"
+
+[ui.theme.header]
+logo = "#89dceb"
+
+[ui.theme.commits]
+hash_unpushed = "#fab387"
+
+[ui.theme.diff]
+added = "#40a02b"
+"##,
+    )
+    .unwrap();
+
+    let cfg = Config::load_from(&cfg_path).unwrap();
+    let theme = cfg.ui.theme.resolve();
+
+    // Round-trip save preserves custom theme values cleanly.
+    let saved_path = dir.path().join("saved.toml");
+    cfg.save_to(&saved_path).unwrap();
+    let reloaded = Config::load_from(&saved_path).unwrap();
+    assert_eq!(reloaded.ui.theme, cfg.ui.theme);
+
+    // Invalid color values fail clearly during config load.
+    let bad_path = dir.path().join("bad.toml");
+    fs::write(&bad_path, "[ui.theme]\nborder_active = \"nope\"\n").unwrap();
+    assert!(Config::load_from(&bad_path).is_err());
+
+    let init = Command::new(bin())
+        .args([
+            "-r",
+            ".dotfiles",
+            "-b",
+            "cachyos-lenovo",
+            "-n",
+            "Rahmat",
+            "-e",
+            "r@example.com",
+        ])
+        .arg(&wt)
+        .env("TATADOT_CONFIG", &cfg_path)
+        .output()
+        .unwrap();
+    assert!(init.status.success());
+
+    let runner = GitRunner::new(bare.clone(), wt.clone());
+    fs::write(wt.join(".zshrc"), "v1\n").unwrap();
+    status::track_path(&runner, ".zshrc").unwrap();
+    commit::commit_message(&runner, "initial commit", "").unwrap();
+
+    let mut app = App::new(
+        ResolvedRepo {
+            name: "home".into(),
+            work_tree: wt.clone(),
+            bare_repo: bare.clone(),
+        },
+        true,
+    );
+    app.theme = theme;
+    app.active_panel = Panel::FileManager;
+
+    let mut terminal = Terminal::new(TestBackend::new(120, 36)).unwrap();
+    terminal.draw(|frame| ui::render(frame, &mut app)).unwrap();
+
+    let buf = terminal.backend().buffer();
+    // Header logo uses custom #89dceb on custom #1e1e2e background.
+    assert_eq!(buf[(1, 0)].fg, ratatui::style::Color::Rgb(0x89, 0xdc, 0xeb));
+    assert_eq!(buf[(1, 0)].bg, ratatui::style::Color::Rgb(0x1e, 0x1e, 0x2e));
+    // Active panel border uses custom #a6e3a1.
+    let fm_panel = app.layout.file_manager_panel;
+    assert_eq!(
+        buf[(fm_panel.x, fm_panel.y)].fg,
+        ratatui::style::Color::Rgb(0xa6, 0xe3, 0xa1)
+    );
+    // Unpushed commit hash uses custom #fab387.
+    let cm_area = app.layout.commits_list;
+    assert_eq!(
+        buf[(cm_area.x + 1, cm_area.y)].fg,
+        ratatui::style::Color::Rgb(0xfa, 0xb3, 0x87)
+    );
+}

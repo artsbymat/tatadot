@@ -5,30 +5,29 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, Clear, ListItem, ListState, Paragraph, Wrap};
 
 use crate::app::{App, CommitField, ModalState, TextInput};
-use crate::ui::{
-    ACCENT_AMBER, ACCENT_BLUE, ACCENT_CYAN, ACCENT_GREEN, ACCENT_MAUVE, ACCENT_RED, BG_MAIN,
-    FG_MUTED, FG_SUBTEXT, FG_TEXT, border_type, centered_rect, is_basic_tty, styled_list,
-};
+use crate::theme::ModalTheme;
+use crate::ui::{border_type, centered_rect, is_basic_tty, styled_list};
 
 pub fn render(frame: &mut Frame, app: &App, modal: &ModalState, area: Rect) {
+    let t = &app.theme.modal;
     match modal {
-        ModalState::Help => render_help(frame, area),
+        ModalState::Help => render_help(frame, t, area),
         ModalState::HookOutput { back, column } => {
             render_hook_output(frame, app, *back, *column, area);
         }
-        ModalState::Error { title, message } => render_error(frame, title, message, area),
+        ModalState::Error { title, message } => render_error(frame, title, message, t, area),
         ModalState::Commit {
             summary,
             description,
             field,
-        } => render_commit(frame, summary, description, *field, area),
+        } => render_commit(frame, summary, description, *field, t, area),
         ModalState::Input {
             title,
             prompt,
             hint,
             value,
             ..
-        } => render_input(frame, title, prompt, hint.as_deref(), value, area),
+        } => render_input(frame, title, prompt, hint.as_deref(), value, t, area),
         ModalState::Confirm {
             title,
             question,
@@ -36,19 +35,31 @@ pub fn render(frame: &mut Frame, app: &App, modal: &ModalState, area: Rect) {
             note,
             is_warning,
             ..
-        } => render_confirm(frame, title, question, command_preview, note, *is_warning, area),
+        } => render_confirm(
+            frame,
+            title,
+            question,
+            command_preview,
+            note,
+            *is_warning,
+            t,
+            area,
+        ),
         ModalState::StashManager { selected } => render_stash_manager(frame, app, *selected, area),
     }
 }
 
 fn render_hook_output(frame: &mut Frame, app: &App, back: usize, column: u16, area: Rect) {
+    let t = &app.theme.modal;
     let rect = centered_rect(85, area.height.saturating_sub(6), area);
     let title = match app.switch_stage {
         Some(stage) => format!("Hook output · {stage}"),
         None => "Hook output".to_string(),
     };
-    let block = popup_block(&title, ACCENT_CYAN).title_bottom(
-        Line::from(" ↑/↓ Scroll · ←/→ Pan · End Follow · Esc Close ").right_aligned(),
+    let block = popup_block(&title, t.border_info, t).title_bottom(
+        Line::from(" ↑/↓ Scroll · ←/→ Pan · End Follow · Esc Close ")
+            .right_aligned()
+            .style(Style::default().fg(t.hint)),
     );
     let inner = block.inner(rect);
     frame.render_widget(Clear, rect);
@@ -59,7 +70,7 @@ fn render_hook_output(frame: &mut Frame, app: &App, back: usize, column: u16, ar
     let lines = if app.hook_output.is_empty() {
         vec![Line::styled(
             "No hook output yet.",
-            Style::default().fg(FG_MUTED),
+            Style::default().fg(t.prompt),
         )]
     } else {
         (start..end)
@@ -68,18 +79,18 @@ fn render_hook_output(frame: &mut Frame, app: &App, back: usize, column: u16, ar
     };
     frame.render_widget(
         Paragraph::new(lines)
-            .style(Style::default().bg(BG_MAIN).fg(FG_TEXT))
+            .style(Style::default().bg(t.bg).fg(t.fg))
             .scroll((0, column)),
         inner,
     );
 }
 
-fn popup_block<'a>(title: &str, border_color: Color) -> Block<'a> {
+fn popup_block<'a>(title: &str, border_color: Color, t: &ModalTheme) -> Block<'a> {
     Block::default()
         .borders(Borders::ALL)
         .border_type(border_type())
         .border_style(Style::default().fg(border_color))
-        .style(Style::default().bg(BG_MAIN).fg(FG_TEXT))
+        .style(Style::default().bg(t.bg).fg(t.fg))
         .title(
             Line::from(format!(" {title} "))
                 .style(Style::default().fg(border_color).add_modifier(Modifier::BOLD)),
@@ -152,6 +163,7 @@ fn render_commit(
     summary: &TextInput,
     description: &TextInput,
     field: CommitField,
+    t: &ModalTheme,
     area: Rect,
 ) {
     let width = (area.width.saturating_mul(2) / 3)
@@ -172,22 +184,26 @@ fn render_commit(
 
     frame.render_widget(Clear, sum_rect);
     let sum_focused = field == CommitField::Summary;
-    let sum_border = if sum_focused { ACCENT_GREEN } else { FG_MUTED };
+    let sum_border = if sum_focused {
+        t.border
+    } else {
+        t.border_unfocused
+    };
     let sum_len = summary.as_str().chars().count();
     let count_color = if sum_len > 72 {
-        ACCENT_RED
+        t.summary_over
     } else if sum_len > 50 {
-        ACCENT_AMBER
+        t.summary_warn
     } else if sum_focused {
-        ACCENT_GREEN
+        t.border
     } else {
-        FG_MUTED
+        t.border_unfocused
     };
     let sum_block = Block::default()
         .borders(Borders::ALL)
         .border_type(border_type())
         .border_style(Style::default().fg(sum_border))
-        .style(Style::default().bg(BG_MAIN).fg(FG_TEXT))
+        .style(Style::default().bg(t.bg).fg(t.fg))
         .title(
             Line::from(" Commit summary ")
                 .style(Style::default().fg(sum_border).add_modifier(Modifier::BOLD)),
@@ -207,18 +223,22 @@ fn render_commit(
     };
     let sum_box = Paragraph::new(summary.as_str())
         .scroll((0, sum_scroll_x as u16))
-        .style(Style::default().fg(FG_TEXT).bg(BG_MAIN))
+        .style(Style::default().fg(t.fg).bg(t.bg))
         .block(sum_block);
     frame.render_widget(sum_box, sum_rect);
 
     frame.render_widget(Clear, desc_rect);
     let desc_focused = field == CommitField::Description;
-    let desc_border = if desc_focused { ACCENT_GREEN } else { FG_MUTED };
+    let desc_border = if desc_focused {
+        t.border
+    } else {
+        t.border_unfocused
+    };
     let desc_block = Block::default()
         .borders(Borders::ALL)
         .border_type(border_type())
         .border_style(Style::default().fg(desc_border))
-        .style(Style::default().bg(BG_MAIN).fg(FG_TEXT))
+        .style(Style::default().bg(t.bg).fg(t.fg))
         .title(
             Line::from(" Commit description ")
                 .style(Style::default().fg(desc_border).add_modifier(Modifier::BOLD)),
@@ -226,12 +246,12 @@ fn render_commit(
         .title(
             Line::from(" <Tab> toggle focus ")
                 .alignment(Alignment::Right)
-                .style(Style::default().fg(FG_MUTED)),
+                .style(Style::default().fg(t.prompt)),
         )
         .title_bottom(
             Line::from(" <Enter/Ctrl+S> commit │ <Esc> close ")
                 .alignment(Alignment::Right)
-                .style(Style::default().fg(ACCENT_BLUE)),
+                .style(Style::default().fg(t.hint)),
         );
     let desc_inner = desc_block.inner(desc_rect);
     let desc_inner_w = desc_inner.width as usize;
@@ -246,7 +266,7 @@ fn render_commit(
     let desc_lines: Vec<Line> = desc_rows.into_iter().map(Line::from).collect();
     let desc_box = Paragraph::new(desc_lines)
         .scroll((desc_scroll_y as u16, 0))
-        .style(Style::default().fg(FG_TEXT).bg(BG_MAIN))
+        .style(Style::default().fg(t.fg).bg(t.bg))
         .block(desc_block);
     frame.render_widget(desc_box, desc_rect);
 
@@ -266,6 +286,7 @@ fn render_input(
     prompt: &str,
     hint: Option<&str>,
     value: &TextInput,
+    t: &ModalTheme,
     area: Rect,
 ) {
     let width = (area.width.saturating_mul(2) / 3)
@@ -280,16 +301,16 @@ fn render_input(
     let block = Block::default()
         .borders(Borders::ALL)
         .border_type(border_type())
-        .border_style(Style::default().fg(ACCENT_GREEN))
-        .style(Style::default().bg(BG_MAIN).fg(FG_TEXT))
+        .border_style(Style::default().fg(t.border))
+        .style(Style::default().bg(t.bg).fg(t.fg))
         .title(
             Line::from(format!(" {title} "))
-                .style(Style::default().fg(ACCENT_GREEN).add_modifier(Modifier::BOLD)),
+                .style(Style::default().fg(t.border).add_modifier(Modifier::BOLD)),
         )
         .title_bottom(
             Line::from(" <Enter> confirm │ <Esc> cancel ")
                 .alignment(Alignment::Right)
-                .style(Style::default().fg(ACCENT_BLUE)),
+                .style(Style::default().fg(t.hint)),
         );
     let inner = block.inner(rect);
     frame.render_widget(block, rect);
@@ -308,7 +329,7 @@ fn render_input(
         .split(inner);
 
     frame.render_widget(
-        Paragraph::new(prompt).style(Style::default().fg(FG_MUTED)),
+        Paragraph::new(prompt).style(Style::default().fg(t.prompt)),
         chunks[0],
     );
 
@@ -325,7 +346,7 @@ fn render_input(
         Paragraph::new(Span::styled(
             prefix,
             Style::default()
-                .fg(ACCENT_GREEN)
+                .fg(t.input_prefix)
                 .add_modifier(Modifier::BOLD),
         )),
         Rect::new(input_area.x, input_area.y, (prefix_w as u16).min(input_area.width), 1),
@@ -341,7 +362,7 @@ fn render_input(
     frame.render_widget(
         Paragraph::new(value.as_str())
             .scroll((0, scroll_x as u16))
-            .style(Style::default().fg(FG_TEXT).bg(BG_MAIN)),
+            .style(Style::default().fg(t.fg).bg(t.bg)),
         text_area,
     );
 
@@ -351,7 +372,7 @@ fn render_input(
         frame.render_widget(
             Paragraph::new(h)
                 .wrap(Wrap { trim: true })
-                .style(Style::default().fg(ACCENT_AMBER)),
+                .style(Style::default().fg(t.input_hint)),
             chunks[2],
         );
     }
@@ -369,6 +390,7 @@ fn wrapped_line_count(text: &str, width: usize) -> u16 {
         .sum::<usize>() as u16
 }
 
+#[allow(clippy::too_many_arguments)]
 fn render_confirm(
     frame: &mut Frame,
     title: &str,
@@ -376,6 +398,7 @@ fn render_confirm(
     command_preview: &str,
     note: &str,
     is_warning: bool,
+    t: &ModalTheme,
     area: Rect,
 ) {
     let width = (area.width.saturating_mul(2) / 3)
@@ -395,15 +418,15 @@ fn render_confirm(
     frame.render_widget(Clear, rect);
 
     let border_color = if is_warning {
-        ACCENT_AMBER
+        t.border_warning
     } else {
-        ACCENT_GREEN
+        t.border
     };
     let outer = Block::default()
         .borders(Borders::ALL)
         .border_type(border_type())
         .border_style(Style::default().fg(border_color))
-        .style(Style::default().bg(BG_MAIN).fg(FG_TEXT))
+        .style(Style::default().bg(t.bg).fg(t.fg))
         .title(
             Line::from(format!(" {title} "))
                 .style(Style::default().fg(border_color).add_modifier(Modifier::BOLD)),
@@ -413,11 +436,11 @@ fn render_confirm(
                 Span::styled(
                     " [y/Enter] Confirm ",
                     Style::default()
-                        .fg(ACCENT_GREEN)
+                        .fg(t.confirm_ok)
                         .add_modifier(Modifier::BOLD),
                 ),
-                Span::styled("│", Style::default().fg(FG_MUTED)),
-                Span::styled(" [n/Esc] Cancel ", Style::default().fg(FG_SUBTEXT)),
+                Span::styled("│", Style::default().fg(t.prompt)),
+                Span::styled(" [n/Esc] Cancel ", Style::default().fg(t.confirm_cancel)),
             ])
             .alignment(Alignment::Right),
         );
@@ -438,7 +461,7 @@ fn render_confirm(
             .wrap(Wrap { trim: true })
             .style(
                 Style::default()
-                    .fg(FG_TEXT)
+                    .fg(t.fg)
                     .add_modifier(Modifier::BOLD),
             ),
         chunks[0],
@@ -447,14 +470,14 @@ fn render_confirm(
     frame.render_widget(
         Paragraph::new(cmd_line)
             .wrap(Wrap { trim: true })
-            .style(Style::default().fg(ACCENT_CYAN)),
+            .style(Style::default().fg(t.command_preview)),
         chunks[1],
     );
 
     let note_color = if is_warning {
-        ACCENT_AMBER
+        t.border_warning
     } else {
-        ACCENT_GREEN
+        t.confirm_ok
     };
     frame.render_widget(
         Paragraph::new(note)
@@ -464,7 +487,7 @@ fn render_confirm(
     );
 }
 
-fn render_error(frame: &mut Frame, title: &str, message: &str, area: Rect) {
+fn render_error(frame: &mut Frame, title: &str, message: &str, t: &ModalTheme, area: Rect) {
     let clean = crate::git::sanitize_terminal_text(message);
     let width = (area.width.saturating_mul(3) / 4)
         .clamp(58, 86)
@@ -482,16 +505,16 @@ fn render_error(frame: &mut Frame, title: &str, message: &str, area: Rect) {
     let outer = Block::default()
         .borders(Borders::ALL)
         .border_type(border_type())
-        .border_style(Style::default().fg(ACCENT_RED))
-        .style(Style::default().bg(BG_MAIN).fg(FG_TEXT))
+        .border_style(Style::default().fg(t.border_error))
+        .style(Style::default().bg(t.bg).fg(t.fg))
         .title(
             Line::from(format!(" {title} "))
-                .style(Style::default().fg(ACCENT_RED).add_modifier(Modifier::BOLD)),
+                .style(Style::default().fg(t.border_error).add_modifier(Modifier::BOLD)),
         )
         .title_bottom(
             Line::from(" <Esc/Enter> close ")
                 .alignment(Alignment::Right)
-                .style(Style::default().fg(ACCENT_BLUE)),
+                .style(Style::default().fg(t.hint)),
         );
     let inner = outer.inner(rect);
     frame.render_widget(outer, rect);
@@ -499,16 +522,17 @@ fn render_error(frame: &mut Frame, title: &str, message: &str, area: Rect) {
     frame.render_widget(
         Paragraph::new(clean)
             .wrap(Wrap { trim: false })
-            .style(Style::default().fg(FG_TEXT)),
+            .style(Style::default().fg(t.fg)),
         inner,
     );
 }
 
 fn render_stash_manager(frame: &mut Frame, app: &App, selected: usize, area: Rect) {
+    let t = &app.theme.modal;
     let rect = centered_rect(64, 15, area);
     frame.render_widget(Clear, rect);
 
-    let outer = popup_block("Stash Manager (S)", ACCENT_MAUVE);
+    let outer = popup_block("Stash Manager (S)", t.border_accent, t);
     let inner = outer.inner(rect);
     frame.render_widget(outer, rect);
 
@@ -520,7 +544,7 @@ fn render_stash_manager(frame: &mut Frame, app: &App, selected: usize, area: Rec
     if app.stashes.is_empty() {
         frame.render_widget(
             Paragraph::new(" No stashes stored. Press 's' in [2] Working Directory to stash changes.")
-                .style(Style::default().fg(FG_MUTED)),
+                .style(Style::default().fg(t.prompt)),
             chunks[0],
         );
     } else {
@@ -532,14 +556,14 @@ fn render_stash_manager(frame: &mut Frame, app: &App, selected: usize, area: Rec
                     Span::styled(
                         format!(" {:<11} ", st.reference),
                         Style::default()
-                            .fg(ACCENT_MAUVE)
+                            .fg(t.border_accent)
                             .add_modifier(Modifier::BOLD),
                     ),
-                    Span::styled(&st.message, Style::default().fg(FG_TEXT)),
+                    Span::styled(&st.message, Style::default().fg(t.fg)),
                 ]))
             })
             .collect();
-        let list = styled_list(items, true);
+        let list = styled_list(items, true, &app.theme);
         let mut state = ListState::default();
         state.select(Some(selected.min(app.stashes.len().saturating_sub(1))));
         frame.render_stateful_widget(list, chunks[0], &mut state);
@@ -547,16 +571,16 @@ fn render_stash_manager(frame: &mut Frame, app: &App, selected: usize, area: Rec
 
     frame.render_widget(
         Paragraph::new(" <space> Apply │ g Pop │ d Drop │ <Esc> Close")
-            .style(Style::default().fg(ACCENT_BLUE)),
+            .style(Style::default().fg(t.hint)),
         chunks[1],
     );
 }
 
-fn render_help(frame: &mut Frame, area: Rect) {
+fn render_help(frame: &mut Frame, t: &ModalTheme, area: Rect) {
     let rect = centered_rect(76, 22, area);
     frame.render_widget(Clear, rect);
 
-    let outer = popup_block("Keybindings Reference (?)", ACCENT_MAUVE);
+    let outer = popup_block("Keybindings Reference (?)", t.border_accent, t);
     let inner = outer.inner(rect);
     frame.render_widget(outer, rect);
 
@@ -574,7 +598,7 @@ fn render_help(frame: &mut Frame, area: Rect) {
         Line::from(Span::styled(
             " Global & Navigation",
             Style::default()
-                .fg(ACCENT_GREEN)
+                .fg(t.help_global)
                 .add_modifier(Modifier::BOLD),
         )),
         Line::from("  1-5        Jump to panel [1]-[5]"),
@@ -589,7 +613,7 @@ fn render_help(frame: &mut Frame, area: Rect) {
         Line::from(Span::styled(
             " [1] File Manager",
             Style::default()
-                .fg(ACCENT_AMBER)
+                .fg(t.help_file_manager)
                 .add_modifier(Modifier::BOLD),
         )),
         Line::from("  Enter / l  Enter folder"),
@@ -605,7 +629,7 @@ fn render_help(frame: &mut Frame, area: Rect) {
         Line::from(Span::styled(
             " [2] Working Directory",
             Style::default()
-                .fg(ACCENT_CYAN)
+                .fg(t.help_working_dir)
                 .add_modifier(Modifier::BOLD),
         )),
         Line::from("  space      Toggle stage / unstage"),
@@ -619,7 +643,7 @@ fn render_help(frame: &mut Frame, area: Rect) {
         Line::from(Span::styled(
             " [3] Branches & [4] Commits & [5] Diff",
             Style::default()
-                .fg(ACCENT_RED)
+                .fg(t.help_git)
                 .add_modifier(Modifier::BOLD),
         )),
         Line::from("  space      Checkout branch / commit"),
@@ -636,7 +660,7 @@ fn render_help(frame: &mut Frame, area: Rect) {
 
     frame.render_widget(
         Paragraph::new(" Press <Esc>, <Enter>, or '?' to close")
-            .style(Style::default().fg(ACCENT_BLUE)),
+            .style(Style::default().fg(t.hint)),
         chunks[1],
     );
 }
@@ -690,8 +714,18 @@ mod tests {
 
         let summary = TextInput::from("feat: test");
         let description = TextInput::from("line 1 \nline 2");
+        let theme = crate::theme::Theme::default();
         terminal
-            .draw(|f| render_commit(f, &summary, &description, CommitField::Description, f.area()))
+            .draw(|f| {
+                render_commit(
+                    f,
+                    &summary,
+                    &description,
+                    CommitField::Description,
+                    &theme.modal,
+                    f.area(),
+                )
+            })
             .unwrap();
 
         let pos = terminal.get_cursor_position().unwrap();
@@ -706,8 +740,19 @@ mod tests {
         let mut terminal = Terminal::new(backend).unwrap();
 
         let value = TextInput::from("dev-🚀");
+        let theme = crate::theme::Theme::default();
         terminal
-            .draw(|f| render_input(f, "New Branch (n)", "Branch name:", None, &value, f.area()))
+            .draw(|f| {
+                render_input(
+                    f,
+                    "New Branch (n)",
+                    "Branch name:",
+                    None,
+                    &value,
+                    &theme.modal,
+                    f.area(),
+                )
+            })
             .unwrap();
 
         let pos = terminal.get_cursor_position().unwrap();

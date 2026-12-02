@@ -5,12 +5,11 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Paragraph, Scrollbar, ScrollbarOrientation, ScrollbarState};
 
 use crate::app::App;
-use crate::ui::{
-    ACCENT_AMBER, ACCENT_BLUE, ACCENT_CYAN, ACCENT_GREEN, ACCENT_RED, BG_MAIN, FG_MUTED,
-    FG_SUBTEXT, FG_TEXT, panel_block,
-};
+use crate::theme::DiffTheme;
+use crate::ui::panel_block;
 
 pub fn render(frame: &mut Frame, app: &App, area: Rect, active: bool) {
+    let t = &app.theme.diff;
     let prefix = if app.diff.is_preview {
         "[5]-Preview"
     } else {
@@ -28,7 +27,7 @@ pub fn render(frame: &mut Frame, app: &App, area: Rect, active: bool) {
         ))
     };
 
-    let block = panel_block(title, counter, active);
+    let block = panel_block(title, counter, active, &app.theme);
     let inner = block.inner(area);
     frame.render_widget(block, area);
 
@@ -42,15 +41,15 @@ pub fn render(frame: &mut Frame, app: &App, area: Rect, active: bool) {
             if is_ansi {
                 parse_ansi_line(raw)
             } else if is_preview {
-                style_preview_line(raw)
+                style_preview_line(raw, t)
             } else {
-                style_diff_line(raw)
+                style_diff_line(raw, t)
             }
         })
         .collect();
 
     let paragraph = Paragraph::new(styled_lines)
-        .style(Style::default().bg(BG_MAIN))
+        .style(Style::default().bg(t.bg))
         .scroll((0, app.diff_scroll_x));
 
     frame.render_widget(paragraph, inner);
@@ -58,8 +57,8 @@ pub fn render(frame: &mut Frame, app: &App, area: Rect, active: bool) {
     if total_lines > inner.height as usize {
         let mut sb_state = ScrollbarState::new(total_lines).position(app.diff_scroll_y as usize);
         let scrollbar = Scrollbar::new(ScrollbarOrientation::VerticalRight)
-            .thumb_style(Style::default().fg(ACCENT_AMBER))
-            .track_style(Style::default().fg(FG_MUTED));
+            .thumb_style(Style::default().fg(t.scrollbar_thumb))
+            .track_style(Style::default().fg(t.scrollbar_track));
         frame.render_stateful_widget(scrollbar, inner, &mut sb_state);
     }
 }
@@ -176,41 +175,41 @@ fn apply_sgr(params: &str, style: &mut Style) {
     }
 }
 
-fn style_preview_line(line: &str) -> Line<'_> {
+fn style_preview_line<'a>(line: &'a str, t: &DiffTheme) -> Line<'a> {
     if let Some((num, rest)) = line.split_once(" │ ") {
         Line::from(vec![
-            Span::styled(format!("{num} │ "), Style::default().fg(FG_MUTED)),
-            Span::styled(rest, Style::default().fg(FG_TEXT)),
+            Span::styled(format!("{num} │ "), Style::default().fg(t.line_number)),
+            Span::styled(rest, Style::default().fg(t.context)),
         ])
     } else if line.starts_with("Directory:") || line.starts_with("Symlink ->") {
         Line::from(Span::styled(
             line,
             Style::default()
-                .fg(ACCENT_CYAN)
+                .fg(t.preview_header)
                 .add_modifier(Modifier::BOLD),
         ))
     } else if let Some(dir_name) = line.strip_prefix("  \x1edir ") {
         Line::from(Span::styled(
             format!("  {dir_name}"),
             Style::default()
-                .fg(ACCENT_BLUE)
+                .fg(t.preview_dir)
                 .add_modifier(Modifier::BOLD),
         ))
     } else if line.starts_with("Binary file") || line.starts_with("... preview truncated") {
-        Line::from(Span::styled(line, Style::default().fg(ACCENT_AMBER)))
+        Line::from(Span::styled(line, Style::default().fg(t.preview_notice)))
     } else if line.starts_with("  ") {
-        Line::from(Span::styled(line, Style::default().fg(Color::White)))
+        Line::from(Span::styled(line, Style::default().fg(t.preview_file)))
     } else {
-        Line::from(Span::styled(line, Style::default().fg(FG_SUBTEXT)))
+        Line::from(Span::styled(line, Style::default().fg(t.context)))
     }
 }
 
-fn style_diff_line(line: &str) -> Line<'_> {
+fn style_diff_line<'a>(line: &'a str, t: &DiffTheme) -> Line<'a> {
     if line.starts_with("═══") || line.starts_with("commit ") {
         Line::from(Span::styled(
             line,
             Style::default()
-                .fg(ACCENT_AMBER)
+                .fg(t.header)
                 .add_modifier(Modifier::BOLD),
         ))
     } else if line.starts_with("diff --git ")
@@ -220,23 +219,23 @@ fn style_diff_line(line: &str) -> Line<'_> {
         Line::from(Span::styled(
             line,
             Style::default()
-                .fg(FG_TEXT)
+                .fg(t.file_header)
                 .add_modifier(Modifier::BOLD),
         ))
     } else if line.starts_with("@@ ") {
-        Line::from(Span::styled(line, Style::default().fg(ACCENT_CYAN)))
+        Line::from(Span::styled(line, Style::default().fg(t.hunk)))
     } else if line.starts_with('+') {
-        Line::from(Span::styled(line, Style::default().fg(ACCENT_GREEN)))
+        Line::from(Span::styled(line, Style::default().fg(t.added)))
     } else if line.starts_with('-') {
-        Line::from(Span::styled(line, Style::default().fg(ACCENT_RED)))
+        Line::from(Span::styled(line, Style::default().fg(t.removed)))
     } else if line.starts_with("index ")
         || line.starts_with("Author:")
         || line.starts_with("Date:")
         || line.starts_with("... diff truncated")
     {
-        Line::from(Span::styled(line, Style::default().fg(FG_MUTED)))
+        Line::from(Span::styled(line, Style::default().fg(t.meta)))
     } else {
-        Line::from(Span::styled(line, Style::default().fg(FG_SUBTEXT)))
+        Line::from(Span::styled(line, Style::default().fg(t.context)))
     }
 }
 

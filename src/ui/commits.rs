@@ -5,38 +5,23 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{ListItem, Paragraph};
 
 use crate::app::App;
-use crate::ui::{
-    ACCENT_AMBER, ACCENT_BLUE, ACCENT_CYAN, ACCENT_GREEN, ACCENT_MAUVE, ACCENT_RED, FG_MUTED,
-    FG_TEXT, is_basic_tty, list_counter, panel_block, styled_list,
-};
+use crate::ui::{is_basic_tty, list_counter, panel_block, styled_list};
 
-fn lane_color(idx: usize) -> Color {
-    match idx % 6 {
-        0 => ACCENT_RED,
-        1 => ACCENT_AMBER,
-        2 => ACCENT_CYAN,
-        3 => ACCENT_GREEN,
-        4 => ACCENT_MAUVE,
-        _ => ACCENT_BLUE,
-    }
+fn lane_color(palette: &[Color], idx: usize) -> Color {
+    palette[idx % palette.len()]
 }
 
-fn author_color(initials: &str) -> Color {
+fn author_color(palette: &[Color], initials: &str) -> Color {
     let sum: usize = initials.bytes().map(usize::from).sum();
-    match sum % 5 {
-        0 => ACCENT_RED,
-        1 => ACCENT_AMBER,
-        2 => ACCENT_CYAN,
-        3 => ACCENT_MAUVE,
-        _ => ACCENT_GREEN,
-    }
+    palette[sum % palette.len()]
 }
 
 pub fn render(frame: &mut Frame, app: &mut App, area: Rect, active: bool) {
     let selected = app.commit_selected;
     let counter = list_counter(selected, app.commits.len());
+    let t = &app.theme.commits;
 
-    let block = panel_block("[4]-Commits".to_string(), Some(counter), active);
+    let block = panel_block("[4]-Commits".to_string(), Some(counter), active, &app.theme);
     let inner = block.inner(area);
     frame.render_widget(block, area);
     app.layout.commits_list = inner;
@@ -45,11 +30,11 @@ pub fn render(frame: &mut Frame, app: &mut App, area: Rect, active: bool) {
         let empty = Paragraph::new(vec![
             Line::from(Span::styled(
                 " No commits yet on this branch.",
-                Style::default().fg(ACCENT_AMBER),
+                Style::default().fg(t.empty_title),
             )),
             Line::from(Span::styled(
                 " Track files in [1] and press 'c' in [2] to create the initial commit.",
-                Style::default().fg(FG_MUTED),
+                Style::default().fg(t.empty_hint),
             )),
         ]);
         frame.render_widget(empty, inner);
@@ -61,9 +46,9 @@ pub fn render(frame: &mut Frame, app: &mut App, area: Rect, active: bool) {
         .iter()
         .map(|c| {
             let hash_color = if c.is_pushed {
-                ACCENT_AMBER
+                t.hash_pushed
             } else {
-                ACCENT_RED
+                t.hash_unpushed
             };
             let mut spans = vec![
                 Span::raw(" "),
@@ -75,7 +60,7 @@ pub fn render(frame: &mut Frame, app: &mut App, area: Rect, active: bool) {
                 Span::styled(
                     format!("{:<2}", c.author_initials),
                     Style::default()
-                        .fg(author_color(&c.author_initials))
+                        .fg(author_color(&t.authors, &c.author_initials))
                         .add_modifier(Modifier::BOLD),
                 ),
                 Span::raw(" "),
@@ -93,19 +78,19 @@ pub fn render(frame: &mut Frame, app: &mut App, area: Rect, active: bool) {
                     };
                     spans.push(Span::styled(
                         glyph,
-                        Style::default().fg(lane_color(seg.color_idx)),
+                        Style::default().fg(lane_color(&t.graph, seg.color_idx)),
                     ));
                 }
             }
 
             spans.push(Span::raw(" "));
-            spans.push(Span::styled(&c.subject, Style::default().fg(FG_TEXT)));
+            spans.push(Span::styled(&c.subject, Style::default().fg(t.subject)));
 
             ListItem::new(Line::from(spans))
         })
         .collect();
 
-    let list = styled_list(items, active);
+    let list = styled_list(items, active, &app.theme);
     app.cm_list_state.select(Some(selected));
     frame.render_stateful_widget(list, inner, &mut app.cm_list_state);
 }

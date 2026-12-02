@@ -34,6 +34,7 @@ use crate::git::remote;
 use crate::git::setup::detect_device_branch_name;
 use crate::git::status::{self, TrackedIndex, WorkingFile};
 use crate::git::GitRunner;
+use crate::theme::Theme;
 use crate::ui;
 
 const COMMIT_PAGE_SIZE: usize = 200;
@@ -239,6 +240,7 @@ pub struct App {
     pub pending_external: Option<ExternalRequest>,
     pub recursive_search: RecursiveSearch,
     pub recursive_search_scope: RecursiveSearchScope,
+    pub theme: Theme,
 }
 
 impl App {
@@ -294,6 +296,7 @@ impl App {
             pending_external: None,
             recursive_search: RecursiveSearch::default(),
             recursive_search_scope: RecursiveSearchScope::default(),
+            theme: Theme::default(),
         };
 
         app.refresh_all();

@@ -161,6 +161,72 @@ tatadot init -r "$HOME/.local/share/tatadot/nvim.git" \
 
 To unregister that project, run `tatadot remove nvim-config`. Its files, history, and bare repo stay on disk. Run `tatadot list` to confirm which aliases are registered.
 
+### Custom colorscheme
+
+All TUI colors can be customized under `[ui.theme]` in `config.toml`. Every field is optional; omitted keys fall back to the base palette under `[ui.theme]`, and then to terminal-native ANSI defaults (`reset` keeps terminal transparency).
+
+Supported color values:
+- Hex RGB: `"#rrggbb"` or `"#rgb"` (e.g. `"#a6e3a1"`, `"#f0a"`)
+- ANSI names: `"reset"`, `"black"`, `"red"`, `"green"`, `"yellow"`, `"blue"`, `"magenta"`, `"cyan"`, `"gray"`, `"dark_gray"`, `"light_red"`, `"light_green"`, `"light_yellow"`, `"light_blue"`, `"light_magenta"`, `"light_cyan"`, `"white"`
+- 256-color index: `"0"`..`"255"`
+
+```toml
+[ui.theme]
+# Base surface, text, borders, selection, and semantic accents
+bg = "reset"
+fg = "reset"
+muted = "dark_gray"
+dim = "dark_gray"
+white = "white"
+border_active = "green"
+border_inactive = "dark_gray"
+title_active = "green"
+title_inactive = "yellow"
+counter_active = "green"
+counter_inactive = "dark_gray"
+selection_bg = "dark_gray"
+# selection_fg = "white"
+selection_inactive_bg = "reset"
+# selection_inactive_fg = "gray"
+green = "green"
+yellow = "yellow"
+cyan = "cyan"
+blue = "blue"
+red = "red"
+magenta = "magenta"
+
+[ui.theme.header]
+# bg, logo, separator, text, branch, sync, remote, stash, busy
+
+[ui.theme.footer]
+# bg, hint, meta, toast_ok, toast_error, switch_status
+
+[ui.theme.file_manager]
+# subbar_bg, search_bg, search_query, subbar_text, dir, file, ignored, symlink,
+# badge_tracked, badge_modified, badge_staged, badge_untracked, badge_nested_git
+
+[ui.theme.working_dir]
+# subbar_bg, subbar_text, clean, index_status, worktree_status,
+# path, path_staged, path_deleted, additions, deletions, new_label
+
+[ui.theme.branches]
+# current, other, hook_badge, upstream, sync_clean, sync_ahead, sync_behind, empty
+
+[ui.theme.commits]
+# hash_pushed, hash_unpushed, subject, empty_title, empty_hint,
+# graph = ["#f38ba8", "#f9e2af", "#89dceb", "#a6e3a1", "#cba6f7", "#89b4fa"],
+# authors = ["#f38ba8", "#f9e2af", "#89dceb", "#cba6f7", "#a6e3a1"]
+
+[ui.theme.diff]
+# bg, added, removed, hunk, header, file_header, meta, context, line_number,
+# preview_header, preview_dir, preview_file, preview_notice, scrollbar_thumb, scrollbar_track
+
+[ui.theme.modal]
+# bg, fg, border, border_unfocused, border_info, border_warning, border_error, border_accent,
+# hint, prompt, input_prefix, input_hint, command_preview, confirm_ok, confirm_cancel,
+# summary_warn, summary_over, help_global, help_file_manager, help_working_dir, help_git
+```
+
 ### Branch switch hooks
 
 Add this table under the appropriate `[[repos]]` entry. Tatadot matches the destination branch by its exact name.

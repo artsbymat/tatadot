@@ -9,6 +9,7 @@ use directories::BaseDirs;
 use serde::{Deserialize, Serialize};
 
 use crate::git;
+use crate::theme::ThemeConfig;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[derive(Default)]
@@ -28,6 +29,8 @@ pub struct UiConfig {
     pub recursive_search: RecursiveSearch,
     #[serde(default)]
     pub recursive_search_scope: RecursiveSearchScope,
+    #[serde(default, skip_serializing_if = "ThemeConfig::is_empty")]
+    pub theme: ThemeConfig,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -58,6 +61,7 @@ impl Default for UiConfig {
             show_hidden: default_show_hidden(),
             recursive_search: RecursiveSearch::default(),
             recursive_search_scope: RecursiveSearchScope::default(),
+            theme: ThemeConfig::default(),
         }
     }
 }

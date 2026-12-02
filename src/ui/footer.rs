@@ -7,14 +7,14 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 
 use crate::app::{App, Panel};
-use crate::ui::{ACCENT_BLUE, ACCENT_CYAN, ACCENT_GREEN, ACCENT_RED, BG_FOOTER, FG_MUTED};
 
 pub fn render(frame: &mut Frame, app: &App, area: Rect) {
+    let t = &app.theme.footer;
     if let (Some(stage), Some(elapsed)) = (app.switch_stage, app.switch_elapsed()) {
         let status = Paragraph::new(switch_status(stage, elapsed)).style(
             Style::default()
-                .bg(BG_FOOTER)
-                .fg(ACCENT_CYAN)
+                .bg(t.bg)
+                .fg(t.switch_status)
                 .add_modifier(Modifier::BOLD),
         );
         frame.render_widget(status, area);
@@ -28,9 +28,9 @@ pub fn render(frame: &mut Frame, app: &App, area: Rect) {
 
     let left = if let Some(toast) = &app.toast {
         let color = if toast.is_error {
-            ACCENT_RED
+            t.toast_error
         } else {
-            ACCENT_GREEN
+            t.toast_ok
         };
         Line::from(Span::styled(
             format!(" {}", toast.message),
@@ -57,7 +57,7 @@ pub fn render(frame: &mut Frame, app: &App, area: Rect) {
                 " j/k: scroll │ Ctrl+d/u: page │ h/l: horiz │ g/G: top/bottom │ Esc: back │ ?: help"
             }
         };
-        Line::from(Span::styled(hint, Style::default().fg(ACCENT_BLUE)))
+        Line::from(Span::styled(hint, Style::default().fg(t.hint)))
     };
 
     let hint = if app.hook_output.is_empty() {
@@ -67,14 +67,14 @@ pub fn render(frame: &mut Frame, app: &App, area: Rect) {
     };
     let right = Line::from(Span::styled(
         format!("{hint} │ v{} ", env!("CARGO_PKG_VERSION")),
-        Style::default().fg(FG_MUTED),
+        Style::default().fg(t.meta),
     ));
 
-    frame.render_widget(Paragraph::new(left).style(Style::default().bg(BG_FOOTER)), cols[0]);
+    frame.render_widget(Paragraph::new(left).style(Style::default().bg(t.bg)), cols[0]);
     frame.render_widget(
         Paragraph::new(right)
             .alignment(ratatui::layout::Alignment::Right)
-            .style(Style::default().bg(BG_FOOTER)),
+            .style(Style::default().bg(t.bg)),
         cols[1],
     );
 }

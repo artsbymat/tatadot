@@ -16,25 +16,7 @@ use ratatui::text::Line;
 use ratatui::widgets::{Block, BorderType, Borders, List, ListItem, Paragraph, Wrap};
 
 use crate::app::{App, Panel};
-
-// Use terminal-native ANSI colors & Reset so the user's colorscheme and transparency apply.
-pub const BG_MAIN: Color = Color::Reset;
-pub const BG_BAR: Color = Color::Reset;
-pub const BG_FOOTER: Color = Color::Reset;
-pub const BG_SEL_ACTIVE: Color = Color::DarkGray;
-pub const BG_SEL_INACTIVE: Color = Color::Reset;
-
-pub const FG_TEXT: Color = Color::Reset;
-pub const FG_SUBTEXT: Color = Color::Reset;
-pub const FG_MUTED: Color = Color::DarkGray;
-pub const FG_DIM: Color = Color::DarkGray;
-
-pub const ACCENT_GREEN: Color = Color::Green;
-pub const ACCENT_AMBER: Color = Color::Yellow;
-pub const ACCENT_CYAN: Color = Color::Cyan;
-pub const ACCENT_BLUE: Color = Color::Blue;
-pub const ACCENT_RED: Color = Color::Red;
-pub const ACCENT_MAUVE: Color = Color::Magenta;
+use crate::theme::Theme;
 
 fn is_basic_tty_term(term: Option<&str>) -> bool {
     matches!(
@@ -56,15 +38,28 @@ pub fn border_type() -> BorderType {
     }
 }
 
-pub fn panel_block<'a>(title: String, counter: Option<String>, active: bool) -> Block<'a> {
-    let border_color = if active { ACCENT_GREEN } else { FG_MUTED };
-    let title_color = if active { ACCENT_GREEN } else { ACCENT_AMBER };
+pub fn panel_block<'a>(
+    title: String,
+    counter: Option<String>,
+    active: bool,
+    theme: &Theme,
+) -> Block<'a> {
+    let border_color = if active {
+        theme.border_active
+    } else {
+        theme.border_inactive
+    };
+    let title_color = if active {
+        theme.title_active
+    } else {
+        theme.title_inactive
+    };
 
     let mut block = Block::default()
         .borders(Borders::ALL)
         .border_type(border_type())
         .border_style(Style::default().fg(border_color))
-        .style(Style::default().bg(BG_MAIN).fg(FG_TEXT))
+        .style(Style::default().bg(theme.bg).fg(theme.fg))
         .title(
             Line::from(format!(" {title} "))
                 .style(Style::default().fg(title_color).add_modifier(Modifier::BOLD)),
@@ -73,12 +68,16 @@ pub fn panel_block<'a>(title: String, counter: Option<String>, active: bool) -> 
     if let Some(cnt) = counter {
         let cnt_style = if active {
             Style::default()
-                .fg(ACCENT_GREEN)
+                .fg(theme.counter_active)
                 .add_modifier(Modifier::BOLD)
         } else {
-            Style::default().fg(FG_MUTED)
+            Style::default().fg(theme.counter_inactive)
         };
-        block = block.title_bottom(Line::from(format!(" {cnt} ")).alignment(Alignment::Right).style(cnt_style));
+        block = block.title_bottom(
+            Line::from(format!(" {cnt} "))
+                .alignment(Alignment::Right)
+                .style(cnt_style),
+        );
     }
 
     block
@@ -92,31 +91,40 @@ pub fn list_counter(selected: usize, total: usize) -> String {
     }
 }
 
-fn list_highlight_style_for(active: bool, basic_tty: bool) -> Style {
+fn list_highlight_style_for(active: bool, basic_tty: bool, theme: &Theme) -> Style {
     if active && basic_tty {
         // Linux TTY (TERM=linux) ignores bright backgrounds (SGR 100 / DarkGray),
         // and REVERSED turns Blue/DarkGray spans into dark-on-dark. Explicit Black
-        // on Gray (SGR 30 on 47) without BOLD/DIM stays high-contrast for every row.
+        // on Gray (SGR 30 on 47) without BOLD/DIM stays high-contrast by default.
         Style::default()
-            .fg(Color::Black)
-            .bg(Color::Gray)
+            .fg(theme.selection_fg.unwrap_or(Color::Black))
+            .bg(theme.selection_bg.unwrap_or(Color::Gray))
             .remove_modifier(Modifier::BOLD | Modifier::DIM)
+    } else if active {
+        let mut style = Style::default()
+            .bg(theme.selection_bg.unwrap_or(Color::DarkGray))
+            .add_modifier(Modifier::BOLD);
+        if let Some(fg) = theme.selection_fg {
+            style = style.fg(fg);
+        }
+        style
     } else {
-        let bg = if active {
-            BG_SEL_ACTIVE
-        } else {
-            BG_SEL_INACTIVE
-        };
-        Style::default().bg(bg).add_modifier(Modifier::BOLD)
+        let mut style = Style::default()
+            .bg(theme.selection_inactive_bg)
+            .add_modifier(Modifier::BOLD);
+        if let Some(fg) = theme.selection_inactive_fg {
+            style = style.fg(fg);
+        }
+        style
     }
 }
 
-pub fn list_highlight_style(active: bool) -> Style {
-    list_highlight_style_for(active, is_basic_tty())
+pub fn list_highlight_style(active: bool, theme: &Theme) -> Style {
+    list_highlight_style_for(active, is_basic_tty(), theme)
 }
 
-pub fn styled_list<'a>(items: Vec<ListItem<'a>>, active: bool) -> List<'a> {
-    List::new(items).highlight_style(list_highlight_style(active))
+pub fn styled_list<'a>(items: Vec<ListItem<'a>>, active: bool, theme: &Theme) -> List<'a> {
+    List::new(items).highlight_style(list_highlight_style(active, theme))
 }
 
 pub fn display_sync_indicator(sync: &str) -> String {
@@ -129,7 +137,10 @@ pub fn display_sync_indicator(sync: &str) -> String {
 
 pub fn render(frame: &mut Frame, app: &mut App) {
     let area = frame.area();
-    frame.render_widget(Block::default().style(Style::default().bg(BG_MAIN)), area);
+    frame.render_widget(
+        Block::default().style(Style::default().bg(app.theme.bg)),
+        area,
+    );
 
     if area.width < 80 || area.height < 24 {
         let msg = Paragraph::new(vec![
@@ -142,12 +153,12 @@ pub fn render(frame: &mut Frame, app: &mut App) {
         ])
         .alignment(Alignment::Center)
         .wrap(Wrap { trim: true })
-        .style(Style::default().fg(ACCENT_AMBER).bg(BG_MAIN))
+        .style(Style::default().fg(app.theme.modal.border_warning).bg(app.theme.bg))
         .block(
             Block::default()
                 .borders(Borders::ALL)
                 .border_type(border_type())
-                .border_style(Style::default().fg(ACCENT_RED))
+                .border_style(Style::default().fg(app.theme.modal.border_error))
                 .title(" tatadot "),
         );
         frame.render_widget(msg, area);
@@ -241,14 +252,15 @@ mod tests {
         assert!(!is_basic_tty_term(Some("xterm-kitty")));
         assert!(!is_basic_tty_term(None));
 
-        let tty_active = list_highlight_style_for(true, true);
+        let theme = Theme::default();
+        let tty_active = list_highlight_style_for(true, true, &theme);
         assert_eq!(tty_active.fg, Some(Color::Black));
         assert_eq!(tty_active.bg, Some(Color::Gray));
         assert!(tty_active.sub_modifier.contains(Modifier::BOLD));
         assert!(tty_active.sub_modifier.contains(Modifier::DIM));
 
-        let gui_active = list_highlight_style_for(true, false);
-        assert_eq!(gui_active.bg, Some(BG_SEL_ACTIVE));
+        let gui_active = list_highlight_style_for(true, false, &theme);
+        assert_eq!(gui_active.bg, Some(Color::DarkGray));
         assert!(!gui_active.add_modifier.contains(Modifier::REVERSED));
     }
 
@@ -256,11 +268,22 @@ mod tests {
     fn tty_highlight_overrides_directory_blue_and_bold_for_contrast() {
         let backend = TestBackend::new(30, 3);
         let mut terminal = Terminal::new(backend).unwrap();
+        let theme = Theme::default();
         let items = vec![ListItem::new(Line::from(vec![
-            Span::styled(" [+] ", Style::default().fg(ACCENT_CYAN).add_modifier(Modifier::BOLD)),
-            Span::styled(".config", Style::default().fg(ACCENT_BLUE).add_modifier(Modifier::BOLD)),
+            Span::styled(
+                " [+] ",
+                Style::default()
+                    .fg(theme.file_manager.badge_tracked)
+                    .add_modifier(Modifier::BOLD),
+            ),
+            Span::styled(
+                ".config",
+                Style::default()
+                    .fg(theme.file_manager.dir)
+                    .add_modifier(Modifier::BOLD),
+            ),
         ]))];
-        let list = List::new(items).highlight_style(list_highlight_style_for(true, true));
+        let list = List::new(items).highlight_style(list_highlight_style_for(true, true, &theme));
         let mut state = ListState::default();
         state.select(Some(0));
 
