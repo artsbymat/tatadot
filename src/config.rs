@@ -9,6 +9,7 @@ use directories::BaseDirs;
 use serde::{Deserialize, Serialize};
 
 use crate::git;
+use crate::keybinds::KeybindsConfig;
 use crate::theme::ThemeConfig;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -31,6 +32,8 @@ pub struct UiConfig {
     pub recursive_search_scope: RecursiveSearchScope,
     #[serde(default, skip_serializing_if = "ThemeConfig::is_empty")]
     pub theme: ThemeConfig,
+    #[serde(default, skip_serializing_if = "KeybindsConfig::is_empty")]
+    pub keybinds: KeybindsConfig,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -62,6 +65,7 @@ impl Default for UiConfig {
             recursive_search: RecursiveSearch::default(),
             recursive_search_scope: RecursiveSearchScope::default(),
             theme: ThemeConfig::default(),
+            keybinds: KeybindsConfig::default(),
         }
     }
 }

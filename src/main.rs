@@ -291,6 +291,7 @@ fn launch_tui(
     app.recursive_search = ui.recursive_search;
     app.recursive_search_scope = ui.recursive_search_scope;
     app.theme = ui.theme.resolve();
+    app.keybinds = ui.keybinds.resolve();
     let run_res = app.run_event_loop(&mut terminal);
 
     let _ = disable_raw_mode();

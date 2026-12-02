@@ -12,7 +12,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use anyhow::Result;
 use crossterm::event::{
-    self, Event, KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
+    self, Event, KeyEvent, MouseButton, MouseEvent, MouseEventKind,
 };
 use ratatui::Terminal;
 use ratatui::backend::CrosstermBackend;
@@ -34,6 +34,7 @@ use crate::git::remote;
 use crate::git::setup::detect_device_branch_name;
 use crate::git::status::{self, TrackedIndex, WorkingFile};
 use crate::git::GitRunner;
+use crate::keybinds::Keybinds;
 use crate::theme::Theme;
 use crate::ui;
 
@@ -241,6 +242,7 @@ pub struct App {
     pub recursive_search: RecursiveSearch,
     pub recursive_search_scope: RecursiveSearchScope,
     pub theme: Theme,
+    pub keybinds: Keybinds,
 }
 
 impl App {
@@ -297,6 +299,7 @@ impl App {
             recursive_search: RecursiveSearch::default(),
             recursive_search_scope: RecursiveSearchScope::default(),
             theme: Theme::default(),
+            keybinds: Keybinds::default(),
         };
 
         app.refresh_all();
@@ -590,46 +593,48 @@ impl App {
 
     pub fn handle_key(&mut self, key: KeyEvent) {
         if self.pending_switch.is_some() && self.modal.is_none() {
-            let navigation = matches!(
-                key.code,
-                KeyCode::Char('O' | '?' | '1'..='5' | 'H' | 'L' | 'j' | 'k' | 'g' | 'G')
-                    | KeyCode::Tab
-                    | KeyCode::BackTab
-                    | KeyCode::Down
-                    | KeyCode::Up
-                    | KeyCode::Home
-                    | KeyCode::End
-                    | KeyCode::Esc
-            ) || (self.active_panel == Panel::Diff
-                && matches!(
-                    key.code,
-                    KeyCode::PageDown
-                        | KeyCode::PageUp
-                        | KeyCode::Left
-                        | KeyCode::Right
-                        | KeyCode::Char('h' | 'l')
-                ))
+            let kb = &self.keybinds;
+            let allowed = kb.global.hook_output.matches(key)
+                || kb.global.help.matches(key)
+                || kb.global.panel_1.matches(key)
+                || kb.global.panel_2.matches(key)
+                || kb.global.panel_3.matches(key)
+                || kb.global.panel_4.matches(key)
+                || kb.global.panel_5.matches(key)
+                || kb.global.next_panel.matches(key)
+                || kb.global.prev_panel.matches(key)
+                || kb.global.column_left.matches(key)
+                || kb.global.column_right.matches(key)
+                || kb.navigation.down.matches(key)
+                || kb.navigation.up.matches(key)
+                || kb.navigation.top.matches(key)
+                || kb.navigation.bottom.matches(key)
+                || (self.active_panel == Panel::Diff
+                    && (kb.diff.back.matches(key)
+                        || kb.diff.half_page_down.matches(key)
+                        || kb.diff.half_page_up.matches(key)
+                        || kb.diff.page_down.matches(key)
+                        || kb.diff.page_up.matches(key)
+                        || kb.diff.scroll_left.matches(key)
+                        || kb.diff.scroll_right.matches(key)))
                 || (self.active_panel == Panel::FileManager
-                    && matches!(
-                        key.code,
-                        KeyCode::Left
-                            | KeyCode::Right
-                            | KeyCode::Backspace
-                            | KeyCode::Char('h' | 'l' | '~' | '.' | '/')
-                    ))
-                || (self.active_panel != Panel::Branches && key.code == KeyCode::Enter);
-            let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
-            let diff_scroll = ctrl
-                && self.active_panel == Panel::Diff
-                && matches!(key.code, KeyCode::Char('d' | 'u'));
-            if !(diff_scroll || (navigation && !ctrl)) {
+                    && (self.file_manager.search_active
+                        || kb.file_manager.open.matches(key)
+                        || kb.file_manager.enter_dir.matches(key)
+                        || kb.file_manager.parent.matches(key)
+                        || kb.file_manager.root.matches(key)
+                        || kb.file_manager.toggle_hidden.matches(key)
+                        || kb.file_manager.search.matches(key)
+                        || kb.file_manager.clear_search.matches(key)))
+                || (self.active_panel == Panel::WorkingDir
+                    && kb.working_dir.inspect_diff.matches(key))
+                || (self.active_panel == Panel::Commits
+                    && kb.commits.inspect_diff.matches(key));
+            if !allowed {
                 return;
             }
         }
-        if self.pending_switch.is_none()
-            && key.modifiers.contains(KeyModifiers::CONTROL)
-            && key.code == KeyCode::Char('c')
-        {
+        if self.pending_switch.is_none() && self.keybinds.global.force_quit.matches(key) {
             self.persist_open_commit_draft();
             self.should_quit = true;
             return;
@@ -638,7 +643,7 @@ impl App {
             self.handle_modal_key(key);
             return;
         }
-        if key.code == KeyCode::Char('O')
+        if self.keybinds.global.hook_output.matches(key)
             && (self.pending_switch.is_some()
                 || self.active_panel != Panel::FileManager
                 || !self.file_manager.search_active)
@@ -647,8 +652,7 @@ impl App {
             return;
         }
         if self.active_panel == Panel::FileManager
-            && key.code == KeyCode::Char('f')
-            && key.modifiers.contains(KeyModifiers::CONTROL)
+            && self.keybinds.file_manager.recursive_search.matches(key)
         {
             if self.recursive_search == RecursiveSearch::Disabled {
                 self.set_toast(
@@ -665,50 +669,60 @@ impl App {
             return;
         }
 
-        match key.code {
-            KeyCode::Char('q') => self.should_quit = true,
-            KeyCode::Char('?') => self.modal = Some(ModalState::Help),
-            KeyCode::Char('1') => self.switch_panel(Panel::FileManager),
-            KeyCode::Char('2') => self.switch_panel(Panel::WorkingDir),
-            KeyCode::Char('3') => self.switch_panel(Panel::Branches),
-            KeyCode::Char('4') => self.switch_panel(Panel::Commits),
-            KeyCode::Char('5') => self.switch_panel(Panel::Diff),
-            KeyCode::Tab => self.switch_panel(self.active_panel.next()),
-            KeyCode::BackTab => self.switch_panel(self.active_panel.prev()),
-            KeyCode::Char('H') => {
-                let target = match self.active_panel {
-                    Panel::WorkingDir => Panel::FileManager,
-                    Panel::Diff => match self.diff_source {
-                        DiffSource::FileManager => Panel::FileManager,
-                        DiffSource::Commits => Panel::Commits,
-                        DiffSource::WorkingDir => Panel::Branches,
-                    },
-                    other => other,
-                };
-                self.switch_panel(target);
-            }
-            KeyCode::Char('L') => {
-                let target = match self.active_panel {
-                    Panel::FileManager => Panel::WorkingDir,
-                    Panel::Branches | Panel::Commits => Panel::Diff,
-                    other => other,
-                };
-                self.switch_panel(target);
-            }
-            KeyCode::Char('R') | KeyCode::F(5) => {
-                self.refresh_all();
-                self.set_toast("Refreshed git & filesystem state", false);
-            }
-            KeyCode::Char('f') => self.trigger_remote(RemoteOp::Fetch),
-            KeyCode::Char('p') => self.trigger_remote(RemoteOp::Pull),
-            KeyCode::Char('P') => self.trigger_push(),
-            _ => match self.active_panel {
+        let g = &self.keybinds.global;
+        if g.quit.matches(key) {
+            self.should_quit = true;
+        } else if g.help.matches(key) {
+            self.modal = Some(ModalState::Help);
+        } else if g.panel_1.matches(key) {
+            self.switch_panel(Panel::FileManager);
+        } else if g.panel_2.matches(key) {
+            self.switch_panel(Panel::WorkingDir);
+        } else if g.panel_3.matches(key) {
+            self.switch_panel(Panel::Branches);
+        } else if g.panel_4.matches(key) {
+            self.switch_panel(Panel::Commits);
+        } else if g.panel_5.matches(key) {
+            self.switch_panel(Panel::Diff);
+        } else if g.next_panel.matches(key) {
+            self.switch_panel(self.active_panel.next());
+        } else if g.prev_panel.matches(key) {
+            self.switch_panel(self.active_panel.prev());
+        } else if g.column_left.matches(key) {
+            let target = match self.active_panel {
+                Panel::WorkingDir => Panel::FileManager,
+                Panel::Diff => match self.diff_source {
+                    DiffSource::FileManager => Panel::FileManager,
+                    DiffSource::Commits => Panel::Commits,
+                    DiffSource::WorkingDir => Panel::Branches,
+                },
+                other => other,
+            };
+            self.switch_panel(target);
+        } else if g.column_right.matches(key) {
+            let target = match self.active_panel {
+                Panel::FileManager => Panel::WorkingDir,
+                Panel::Branches | Panel::Commits => Panel::Diff,
+                other => other,
+            };
+            self.switch_panel(target);
+        } else if g.refresh.matches(key) {
+            self.refresh_all();
+            self.set_toast("Refreshed git & filesystem state", false);
+        } else if g.fetch.matches(key) {
+            self.trigger_remote(RemoteOp::Fetch);
+        } else if g.pull.matches(key) {
+            self.trigger_remote(RemoteOp::Pull);
+        } else if g.push.matches(key) {
+            self.trigger_push();
+        } else {
+            match self.active_panel {
                 Panel::FileManager => self.handle_file_manager_key(key),
                 Panel::WorkingDir => self.handle_working_dir_key(key),
                 Panel::Branches => self.handle_branches_key(key),
                 Panel::Commits => self.handle_commits_key(key),
                 Panel::Diff => self.handle_diff_key(key),
-            },
+            }
         }
     }
 
@@ -759,376 +773,342 @@ impl App {
     }
 
     fn handle_file_search_key(&mut self, key: KeyEvent) {
-        match key.code {
-            KeyCode::Esc => {
-                self.file_manager.search_query.clear();
-                self.file_manager.search_active = false;
-                self.file_manager
-                    .refresh(&self.runner, &self.tracked_index, &self.working_files);
-                self.diff_source = DiffSource::FileManager;
-                self.refresh_diff();
-            }
-            KeyCode::Enter => {
-                self.file_manager.search_active = false;
-            }
-            _ => {
-                if self.file_manager.search_query.handle_key(key, false) {
-                    self.file_manager
-                        .refresh(&self.runner, &self.tracked_index, &self.working_files);
-                    self.diff_source = DiffSource::FileManager;
-                    self.refresh_diff();
-                }
-            }
+        if self.keybinds.file_manager.search_cancel.matches(key) {
+            self.file_manager.search_query.clear();
+            self.file_manager.search_active = false;
+            self.file_manager
+                .refresh(&self.runner, &self.tracked_index, &self.working_files);
+            self.diff_source = DiffSource::FileManager;
+            self.refresh_diff();
+        } else if self.keybinds.file_manager.search_confirm.matches(key) {
+            self.file_manager.search_active = false;
+        } else if self.file_manager.search_query.handle_key(key, false) {
+            self.file_manager
+                .refresh(&self.runner, &self.tracked_index, &self.working_files);
+            self.diff_source = DiffSource::FileManager;
+            self.refresh_diff();
         }
     }
 
     fn handle_file_manager_key(&mut self, key: KeyEvent) {
-        match key.code {
-            KeyCode::Char('j') | KeyCode::Down => {
-                self.file_manager.move_down();
-                self.diff_source = DiffSource::FileManager;
-                self.refresh_diff();
-            }
-            KeyCode::Char('k') | KeyCode::Up => {
-                self.file_manager.move_up();
-                self.diff_source = DiffSource::FileManager;
-                self.refresh_diff();
-            }
-            KeyCode::Char('g') | KeyCode::Home => {
-                self.file_manager.move_top();
-                self.diff_source = DiffSource::FileManager;
-                self.refresh_diff();
-            }
-            KeyCode::Char('G') | KeyCode::End => {
-                self.file_manager.move_bottom();
-                self.diff_source = DiffSource::FileManager;
-                self.refresh_diff();
-            }
-            KeyCode::Enter | KeyCode::Char('l') | KeyCode::Right => {
-                match self.file_manager.enter_selected_dir() {
-                    Ok(true) => {
-                        self.file_manager.refresh(
-                            &self.runner,
-                            &self.tracked_index,
-                            &self.working_files,
-                        );
+        let nav = &self.keybinds.navigation;
+        let fm = &self.keybinds.file_manager;
+        if nav.down.matches(key) {
+            self.file_manager.move_down();
+            self.diff_source = DiffSource::FileManager;
+            self.refresh_diff();
+        } else if nav.up.matches(key) {
+            self.file_manager.move_up();
+            self.diff_source = DiffSource::FileManager;
+            self.refresh_diff();
+        } else if nav.top.matches(key) {
+            self.file_manager.move_top();
+            self.diff_source = DiffSource::FileManager;
+            self.refresh_diff();
+        } else if nav.bottom.matches(key) {
+            self.file_manager.move_bottom();
+            self.diff_source = DiffSource::FileManager;
+            self.refresh_diff();
+        } else if fm.open.matches(key) || fm.enter_dir.matches(key) {
+            let focus_preview = fm.open.matches(key);
+            match self.file_manager.enter_selected_dir() {
+                Ok(true) => {
+                    self.file_manager.refresh(
+                        &self.runner,
+                        &self.tracked_index,
+                        &self.working_files,
+                    );
+                    self.diff_source = DiffSource::FileManager;
+                    self.refresh_diff();
+                }
+                Ok(false) => {
+                    // Selected entry is a file: open focuses [5] Preview for scrolling
+                    if focus_preview && self.file_manager.selected_entry().is_some() {
                         self.diff_source = DiffSource::FileManager;
                         self.refresh_diff();
+                        self.return_panel_from_diff = Panel::FileManager;
+                        self.active_panel = Panel::Diff;
                     }
-                    Ok(false) => {
-                        // Selected entry is a file: Enter focuses [5] Preview for scrolling
-                        if key.code == KeyCode::Enter && self.file_manager.selected_entry().is_some()
-                        {
-                            self.diff_source = DiffSource::FileManager;
-                            self.refresh_diff();
-                            self.return_panel_from_diff = Panel::FileManager;
-                            self.active_panel = Panel::Diff;
-                        }
-                    }
-                    Err(msg) => self.set_toast(msg, true),
                 }
+                Err(msg) => self.set_toast(msg, true),
             }
-            KeyCode::Backspace | KeyCode::Char('h') | KeyCode::Left => {
-                if self.file_manager.go_parent() {
-                    self.file_manager.refresh(
-                        &self.runner,
-                        &self.tracked_index,
-                        &self.working_files,
-                    );
-                    self.diff_source = DiffSource::FileManager;
-                    self.refresh_diff();
-                } else {
-                    self.set_toast("Locked to work-tree root directory", false);
-                }
+        } else if fm.parent.matches(key) {
+            if self.file_manager.go_parent() {
+                self.file_manager.refresh(
+                    &self.runner,
+                    &self.tracked_index,
+                    &self.working_files,
+                );
+                self.diff_source = DiffSource::FileManager;
+                self.refresh_diff();
+            } else {
+                self.set_toast("Locked to work-tree root directory", false);
             }
-            KeyCode::Char('~') => {
-                if self.file_manager.go_root() {
-                    self.file_manager.refresh(
-                        &self.runner,
-                        &self.tracked_index,
-                        &self.working_files,
-                    );
-                    self.diff_source = DiffSource::FileManager;
-                    self.refresh_diff();
-                }
-            }
-            KeyCode::Char('.') => {
-                self.file_manager.show_hidden = !self.file_manager.show_hidden;
-                self.file_manager
-                    .refresh(&self.runner, &self.tracked_index, &self.working_files);
+        } else if fm.root.matches(key) {
+            if self.file_manager.go_root() {
+                self.file_manager.refresh(
+                    &self.runner,
+                    &self.tracked_index,
+                    &self.working_files,
+                );
                 self.diff_source = DiffSource::FileManager;
                 self.refresh_diff();
             }
-            KeyCode::Char('/') => {
-                self.file_manager.search_active = true;
-            }
-            KeyCode::Esc => {
-                if !self.file_manager.search_query.is_empty() {
-                    self.file_manager.search_query.clear();
-                    self.file_manager.refresh(
-                        &self.runner,
-                        &self.tracked_index,
-                        &self.working_files,
-                    );
-                    self.diff_source = DiffSource::FileManager;
-                    self.refresh_diff();
-                }
-            }
-            KeyCode::Char(' ') | KeyCode::Char('a') => {
-                let Some(entry) = self.file_manager.selected_entry().cloned() else {
-                    return;
-                };
-                if entry.status == FileTrackStatus::NestedGit {
-                    self.modal = Some(ModalState::Confirm {
-                        title: "Nested Git Repo Detected".to_string(),
-                        question: format!("'{}' contains its own .git repository!", entry.rel_path),
-                        command_preview: format!("git add -- {}", entry.rel_path),
-                        note: "Tracking another git repo inside dotfiles is usually a mistake. Continue anyway?".to_string(),
-                        is_warning: true,
-                        action: ConfirmAction::TrackNestedGit(entry.rel_path),
-                    });
-                    return;
-                }
-                if status::is_sensitive_path(&entry.rel_path) {
-                    self.modal = Some(ModalState::Confirm {
-                        title: "Sensitive Path Warning".to_string(),
-                        question: format!(
-                            "'{}' looks like a private key or credential file!",
-                            entry.rel_path
-                        ),
-                        command_preview: format!("git add -- {}", entry.rel_path),
-                        note: "Be careful not to push secrets to a public remote. Track anyway?"
-                            .to_string(),
-                        is_warning: true,
-                        action: ConfirmAction::TrackSensitive {
-                            rel_path: entry.rel_path,
-                            is_dir: entry.is_dir,
-                        },
-                    });
-                    return;
-                }
-                if entry.is_dir {
-                    self.modal = Some(ModalState::Confirm {
-                        title: "Track Directory".to_string(),
-                        question: format!("Track all files inside '{}/'?", entry.rel_path),
-                        command_preview: format!("git add -- {}", entry.rel_path),
-                        note: "All non-ignored files in this folder will be staged for tracking."
-                            .to_string(),
-                        is_warning: false,
-                        action: ConfirmAction::TrackDir(entry.rel_path),
-                    });
-                    return;
-                }
-
-                match status::track_path(&self.runner, &entry.rel_path) {
-                    Ok(()) => {
-                        self.refresh_all();
-                        self.set_toast(format!("Tracked '{}'", entry.rel_path), false);
-                    }
-                    Err(e) => self.show_error("Track Error", e.to_string()),
-                }
-            }
-            KeyCode::Char('u') => {
-                let Some(entry) = self.file_manager.selected_entry().cloned() else {
-                    return;
-                };
-                let is_tracked = matches!(
-                    entry.status,
-                    FileTrackStatus::TrackedClean
-                        | FileTrackStatus::Modified
-                        | FileTrackStatus::Staged
+        } else if fm.toggle_hidden.matches(key) {
+            self.file_manager.show_hidden = !self.file_manager.show_hidden;
+            self.file_manager
+                .refresh(&self.runner, &self.tracked_index, &self.working_files);
+            self.diff_source = DiffSource::FileManager;
+            self.refresh_diff();
+        } else if fm.search.matches(key) {
+            self.file_manager.search_active = true;
+        } else if fm.clear_search.matches(key) {
+            if !self.file_manager.search_query.is_empty() {
+                self.file_manager.search_query.clear();
+                self.file_manager.refresh(
+                    &self.runner,
+                    &self.tracked_index,
+                    &self.working_files,
                 );
-                if !is_tracked {
-                    self.set_toast(format!("'{}' is not tracked by git", entry.name), false);
-                    return;
-                }
-                let flag = if entry.is_dir { "rm --cached -r" } else { "rm --cached" };
+                self.diff_source = DiffSource::FileManager;
+                self.refresh_diff();
+            }
+        } else if fm.track.matches(key) {
+            let Some(entry) = self.file_manager.selected_entry().cloned() else {
+                return;
+            };
+            if entry.status == FileTrackStatus::NestedGit {
                 self.modal = Some(ModalState::Confirm {
-                    title: "Confirm Untrack (u)".to_string(),
-                    question: format!("Stop tracking '{}'?", entry.rel_path),
-                    command_preview: format!("git {flag} -- {}", entry.rel_path),
-                    note: "✓ File on disk will NOT be deleted. Only removed from git bare index."
+                    title: "Nested Git Repo Detected".to_string(),
+                    question: format!("'{}' contains its own .git repository!", entry.rel_path),
+                    command_preview: format!("git add -- {}", entry.rel_path),
+                    note: "Tracking another git repo inside dotfiles is usually a mistake. Continue anyway?".to_string(),
+                    is_warning: true,
+                    action: ConfirmAction::TrackNestedGit(entry.rel_path),
+                });
+                return;
+            }
+            if status::is_sensitive_path(&entry.rel_path) {
+                self.modal = Some(ModalState::Confirm {
+                    title: "Sensitive Path Warning".to_string(),
+                    question: format!(
+                        "'{}' looks like a private key or credential file!",
+                        entry.rel_path
+                    ),
+                    command_preview: format!("git add -- {}", entry.rel_path),
+                    note: "Be careful not to push secrets to a public remote. Track anyway?"
                         .to_string(),
-                    is_warning: false,
-                    action: ConfirmAction::Untrack {
+                    is_warning: true,
+                    action: ConfirmAction::TrackSensitive {
                         rel_path: entry.rel_path,
                         is_dir: entry.is_dir,
                     },
                 });
+                return;
             }
-            KeyCode::Char('e') => {
-                if let Some(entry) = self.file_manager.selected_entry()
-                    && !entry.is_dir {
-                        self.pending_external =
-                            Some(ExternalRequest::EditFile(entry.abs_path.clone()));
-                    }
+            if entry.is_dir {
+                self.modal = Some(ModalState::Confirm {
+                    title: "Track Directory".to_string(),
+                    question: format!("Track all files inside '{}/'?", entry.rel_path),
+                    command_preview: format!("git add -- {}", entry.rel_path),
+                    note: "All non-ignored files in this folder will be staged for tracking."
+                        .to_string(),
+                    is_warning: false,
+                    action: ConfirmAction::TrackDir(entry.rel_path),
+                });
+                return;
             }
-            _ => {}
+
+            match status::track_path(&self.runner, &entry.rel_path) {
+                Ok(()) => {
+                    self.refresh_all();
+                    self.set_toast(format!("Tracked '{}'", entry.rel_path), false);
+                }
+                Err(e) => self.show_error("Track Error", e.to_string()),
+            }
+        } else if fm.untrack.matches(key) {
+            let Some(entry) = self.file_manager.selected_entry().cloned() else {
+                return;
+            };
+            let is_tracked = matches!(
+                entry.status,
+                FileTrackStatus::TrackedClean
+                    | FileTrackStatus::Modified
+                    | FileTrackStatus::Staged
+            );
+            if !is_tracked {
+                self.set_toast(format!("'{}' is not tracked by git", entry.name), false);
+                return;
+            }
+            let flag = if entry.is_dir { "rm --cached -r" } else { "rm --cached" };
+            self.modal = Some(ModalState::Confirm {
+                title: "Confirm Untrack (u)".to_string(),
+                question: format!("Stop tracking '{}'?", entry.rel_path),
+                command_preview: format!("git {flag} -- {}", entry.rel_path),
+                note: "✓ File on disk will NOT be deleted. Only removed from git bare index."
+                    .to_string(),
+                is_warning: false,
+                action: ConfirmAction::Untrack {
+                    rel_path: entry.rel_path,
+                    is_dir: entry.is_dir,
+                },
+            });
+        } else if fm.edit.matches(key)
+            && let Some(entry) = self.file_manager.selected_entry()
+            && !entry.is_dir
+        {
+            self.pending_external = Some(ExternalRequest::EditFile(entry.abs_path.clone()));
         }
     }
 
     fn handle_working_dir_key(&mut self, key: KeyEvent) {
-        match key.code {
-            KeyCode::Char('j') | KeyCode::Down => {
-                if !self.working_files.is_empty()
-                    && self.working_selected + 1 < self.working_files.len()
-                {
-                    self.working_selected += 1;
-                    self.diff_source = DiffSource::WorkingDir;
-                    self.refresh_diff();
-                }
-            }
-            KeyCode::Char('k') | KeyCode::Up => {
-                if self.working_selected > 0 {
-                    self.working_selected -= 1;
-                    self.diff_source = DiffSource::WorkingDir;
-                    self.refresh_diff();
-                }
-            }
-            KeyCode::Char('g') | KeyCode::Home => {
-                self.working_selected = 0;
+        let nav = &self.keybinds.navigation;
+        let wd = &self.keybinds.working_dir;
+        if nav.down.matches(key) {
+            if !self.working_files.is_empty()
+                && self.working_selected + 1 < self.working_files.len()
+            {
+                self.working_selected += 1;
                 self.diff_source = DiffSource::WorkingDir;
                 self.refresh_diff();
             }
-            KeyCode::Char('G') | KeyCode::End => {
-                if !self.working_files.is_empty() {
-                    self.working_selected = self.working_files.len() - 1;
-                    self.diff_source = DiffSource::WorkingDir;
-                    self.refresh_diff();
-                }
-            }
-            KeyCode::Enter => {
+        } else if nav.up.matches(key) {
+            if self.working_selected > 0 {
+                self.working_selected -= 1;
                 self.diff_source = DiffSource::WorkingDir;
                 self.refresh_diff();
-                self.return_panel_from_diff = Panel::WorkingDir;
-                self.active_panel = Panel::Diff;
             }
-            KeyCode::Char(' ') => {
-                let Some(file) = self.working_files.get(self.working_selected).cloned() else {
-                    return;
-                };
-                self.toggle_working_file_stage(file, "Discard Changes (space)");
+        } else if nav.top.matches(key) {
+            self.working_selected = 0;
+            self.diff_source = DiffSource::WorkingDir;
+            self.refresh_diff();
+        } else if nav.bottom.matches(key) {
+            if !self.working_files.is_empty() {
+                self.working_selected = self.working_files.len() - 1;
+                self.diff_source = DiffSource::WorkingDir;
+                self.refresh_diff();
             }
-            KeyCode::Char('a') => {
-                if self.working_files.is_empty() {
-                    return;
-                }
-                let has_unstaged = self.working_files.iter().any(|f| f.has_unstaged());
-                if has_unstaged {
-                    match status::stage_all_tracked(&self.runner) {
-                        Ok(()) => {
-                            self.diff_source = DiffSource::WorkingDir;
-                            self.refresh_all();
-                        }
-                        Err(e) => self.show_error("Stage All Error", e.to_string()),
-                    }
-                    return;
-                }
-                let new_count = self
-                    .working_files
-                    .iter()
-                    .filter(|f| f.is_staged() && (self.is_unborn || f.index == 'A'))
-                    .count();
-                if new_count > 0 {
-                    let cmd = if self.is_unborn {
-                        "git rm --cached -r --ignore-unmatch .".to_string()
-                    } else {
-                        "git reset HEAD --".to_string()
-                    };
-                    let question = if new_count == self.working_files.len() {
-                        format!("Unstage all {new_count} newly added file(s)?")
-                    } else {
-                        format!("Unstage all files ({new_count} newly added)?")
-                    };
-                    self.modal = Some(ModalState::Confirm {
-                        title: "Unstage All (a)".to_string(),
-                        question,
-                        command_preview: cmd,
-                        note: "Unstages newly added file(s) (files on disk will be kept)."
-                            .to_string(),
-                        is_warning: true,
-                        action: ConfirmAction::UnstageAll,
-                    });
-                    return;
-                }
-                match status::unstage_all(&self.runner) {
+        } else if wd.inspect_diff.matches(key) {
+            self.diff_source = DiffSource::WorkingDir;
+            self.refresh_diff();
+            self.return_panel_from_diff = Panel::WorkingDir;
+            self.active_panel = Panel::Diff;
+        } else if wd.toggle_stage.matches(key) {
+            let Some(file) = self.working_files.get(self.working_selected).cloned() else {
+                return;
+            };
+            self.toggle_working_file_stage(file, "Discard Changes (space)");
+        } else if wd.toggle_stage_all.matches(key) {
+            if self.working_files.is_empty() {
+                return;
+            }
+            let has_unstaged = self.working_files.iter().any(|f| f.has_unstaged());
+            if has_unstaged {
+                match status::stage_all_tracked(&self.runner) {
                     Ok(()) => {
                         self.diff_source = DiffSource::WorkingDir;
                         self.refresh_all();
                     }
                     Err(e) => self.show_error("Stage All Error", e.to_string()),
                 }
+                return;
             }
-            KeyCode::Char('c') => {
-                if !self.working_files.iter().any(|f| f.is_staged()) {
-                    self.set_toast("No staged changes to commit (press <space> to stage)", true);
-                    return;
-                }
-                self.modal = Some(ModalState::Commit {
-                    summary: TextInput::from(self.commit_draft.summary.as_str()),
-                    description: TextInput::from(self.commit_draft.description.as_str()),
-                    field: CommitField::Summary,
-                });
-            }
-            KeyCode::Char('C') => {
-                if !self.working_files.iter().any(|f| f.is_staged()) {
-                    self.set_toast("No staged changes to commit (press <space> to stage)", true);
-                    return;
-                }
-                self.pending_external = Some(ExternalRequest::CommitInEditor);
-            }
-            KeyCode::Char('A') => {
-                if self.is_unborn {
-                    self.set_toast("Cannot amend before the first commit", true);
-                    return;
-                }
-                let question = if let Some(last) = self.commits.first() {
-                    format!(
-                        "Amend last commit {} ({}) with staged changes?",
-                        last.short_hash, last.subject
-                    )
+            let new_count = self
+                .working_files
+                .iter()
+                .filter(|f| f.is_staged() && (self.is_unborn || f.index == 'A'))
+                .count();
+            if new_count > 0 {
+                let cmd = if self.is_unborn {
+                    "git rm --cached -r --ignore-unmatch .".to_string()
                 } else {
-                    "Amend the last commit with staged changes?".to_string()
+                    "git reset HEAD --".to_string()
+                };
+                let question = if new_count == self.working_files.len() {
+                    format!("Unstage all {new_count} newly added file(s)?")
+                } else {
+                    format!("Unstage all files ({new_count} newly added)?")
                 };
                 self.modal = Some(ModalState::Confirm {
-                    title: "Amend Last Commit (A)".to_string(),
+                    title: "Unstage All (a)".to_string(),
                     question,
-                    command_preview: "git commit --amend --no-edit".to_string(),
-                    note: "WARNING: Rewrites the last commit hash. If already pushed, you may need `git push --force-with-lease`."
+                    command_preview: cmd,
+                    note: "Unstages newly added file(s) (files on disk will be kept)."
                         .to_string(),
                     is_warning: true,
-                    action: ConfirmAction::AmendLastCommit,
+                    action: ConfirmAction::UnstageAll,
                 });
+                return;
             }
-            KeyCode::Char('d') => {
-                let Some(file) = self.working_files.get(self.working_selected).cloned() else {
-                    return;
-                };
-                self.confirm_discard_file(file, "Discard Changes (d)");
-            }
-            KeyCode::Char('s') => {
-                if self.is_unborn {
-                    self.set_toast("Cannot stash before the initial commit", true);
-                    return;
+            match status::unstage_all(&self.runner) {
+                Ok(()) => {
+                    self.diff_source = DiffSource::WorkingDir;
+                    self.refresh_all();
                 }
-                self.modal = Some(ModalState::Input {
-                    title: "Stash Push (s)".to_string(),
-                    prompt: "Optional stash message (leave empty for default):".to_string(),
-                    hint: Some("Runs: git stash push [-m <msg>]".to_string()),
-                    value: TextInput::default(),
-                    action: InputAction::StashPush,
-                });
+                Err(e) => self.show_error("Stage All Error", e.to_string()),
             }
-            KeyCode::Char('S') => {
-                self.modal = Some(ModalState::StashManager { selected: 0 });
+        } else if wd.commit.matches(key) {
+            if !self.working_files.iter().any(|f| f.is_staged()) {
+                self.set_toast("No staged changes to commit (press <space> to stage)", true);
+                return;
             }
-            KeyCode::Char('e') => {
-                if let Some(file) = self.working_files.get(self.working_selected) {
-                    let abs = self.runner.work_tree.join(&file.path);
-                    self.pending_external = Some(ExternalRequest::EditFile(abs));
-                }
+            self.modal = Some(ModalState::Commit {
+                summary: TextInput::from(self.commit_draft.summary.as_str()),
+                description: TextInput::from(self.commit_draft.description.as_str()),
+                field: CommitField::Summary,
+            });
+        } else if wd.commit_editor.matches(key) {
+            if !self.working_files.iter().any(|f| f.is_staged()) {
+                self.set_toast("No staged changes to commit (press <space> to stage)", true);
+                return;
             }
-            _ => {}
+            self.pending_external = Some(ExternalRequest::CommitInEditor);
+        } else if wd.amend.matches(key) {
+            if self.is_unborn {
+                self.set_toast("Cannot amend before the first commit", true);
+                return;
+            }
+            let question = if let Some(last) = self.commits.first() {
+                format!(
+                    "Amend last commit {} ({}) with staged changes?",
+                    last.short_hash, last.subject
+                )
+            } else {
+                "Amend the last commit with staged changes?".to_string()
+            };
+            self.modal = Some(ModalState::Confirm {
+                title: "Amend Last Commit (A)".to_string(),
+                question,
+                command_preview: "git commit --amend --no-edit".to_string(),
+                note: "WARNING: Rewrites the last commit hash. If already pushed, you may need `git push --force-with-lease`."
+                    .to_string(),
+                is_warning: true,
+                action: ConfirmAction::AmendLastCommit,
+            });
+        } else if wd.discard.matches(key) {
+            let Some(file) = self.working_files.get(self.working_selected).cloned() else {
+                return;
+            };
+            self.confirm_discard_file(file, "Discard Changes (d)");
+        } else if wd.stash_push.matches(key) {
+            if self.is_unborn {
+                self.set_toast("Cannot stash before the initial commit", true);
+                return;
+            }
+            self.modal = Some(ModalState::Input {
+                title: "Stash Push (s)".to_string(),
+                prompt: "Optional stash message (leave empty for default):".to_string(),
+                hint: Some("Runs: git stash push [-m <msg>]".to_string()),
+                value: TextInput::default(),
+                action: InputAction::StashPush,
+            });
+        } else if wd.stash_manager.matches(key) {
+            self.modal = Some(ModalState::StashManager { selected: 0 });
+        } else if wd.edit.matches(key)
+            && let Some(file) = self.working_files.get(self.working_selected)
+        {
+            let abs = self.runner.work_tree.join(&file.path);
+            self.pending_external = Some(ExternalRequest::EditFile(abs));
         }
     }
 
@@ -1251,267 +1231,237 @@ impl App {
     }
 
     fn handle_branches_key(&mut self, key: KeyEvent) {
-        match key.code {
-            KeyCode::Char('j') | KeyCode::Down => {
-                if !self.branches.is_empty() && self.branch_selected + 1 < self.branches.len() {
-                    self.branch_selected += 1;
-                }
+        let nav = &self.keybinds.navigation;
+        let br = &self.keybinds.branches;
+        if nav.down.matches(key) {
+            if !self.branches.is_empty() && self.branch_selected + 1 < self.branches.len() {
+                self.branch_selected += 1;
             }
-            KeyCode::Char('k') | KeyCode::Up => {
-                if self.branch_selected > 0 {
-                    self.branch_selected -= 1;
-                }
+        } else if nav.up.matches(key) {
+            if self.branch_selected > 0 {
+                self.branch_selected -= 1;
             }
-            KeyCode::Char('g') | KeyCode::Home => self.branch_selected = 0,
-            KeyCode::Char('G') | KeyCode::End => {
-                if !self.branches.is_empty() {
-                    self.branch_selected = self.branches.len() - 1;
-                }
+        } else if nav.top.matches(key) {
+            self.branch_selected = 0;
+        } else if nav.bottom.matches(key) {
+            if !self.branches.is_empty() {
+                self.branch_selected = self.branches.len() - 1;
             }
-            KeyCode::Char(' ') | KeyCode::Enter => {
-                let Some(br) = self.branches.get(self.branch_selected).cloned() else {
-                    return;
-                };
-                if br.is_current {
-                    self.set_toast(format!("Already on branch '{}'", br.name), false);
-                    return;
-                }
-                self.switch_branch(br.name);
+        } else if br.checkout.matches(key) {
+            let Some(br) = self.branches.get(self.branch_selected).cloned() else {
+                return;
+            };
+            if br.is_current {
+                self.set_toast(format!("Already on branch '{}'", br.name), false);
+                return;
             }
-            KeyCode::Char('n') => {
-                self.modal = Some(ModalState::Input {
-                    title: "New Branch (n)".to_string(),
-                    prompt: format!("Branch name (from HEAD: {}):", self.current_branch),
-                    hint: Some(format!(
-                        "Tip: Use device-based names (<os>-<host>, e.g. {}) instead of main/master.",
-                        self.device_branch_hint
-                    )),
-                    value: TextInput::default(),
-                    action: InputAction::NewBranch,
-                });
+            self.switch_branch(br.name);
+        } else if br.new.matches(key) {
+            self.modal = Some(ModalState::Input {
+                title: "New Branch (n)".to_string(),
+                prompt: format!("Branch name (from HEAD: {}):", self.current_branch),
+                hint: Some(format!(
+                    "Tip: Use device-based names (<os>-<host>, e.g. {}) instead of main/master.",
+                    self.device_branch_hint
+                )),
+                value: TextInput::default(),
+                action: InputAction::NewBranch,
+            });
+        } else if br.rename.matches(key) {
+            let Some(br) = self.branches.get(self.branch_selected).cloned() else {
+                return;
+            };
+            self.modal = Some(ModalState::Input {
+                title: "Rename Branch (r)".to_string(),
+                prompt: format!("New name for branch '{}':", br.name),
+                hint: None,
+                value: TextInput::from(br.name.clone()),
+                action: InputAction::RenameBranch { old: br.name },
+            });
+        } else if br.delete.matches(key) {
+            let Some(br) = self.branches.get(self.branch_selected).cloned() else {
+                return;
+            };
+            if br.is_current {
+                self.set_toast("Cannot delete the currently checked-out branch", true);
+                return;
             }
-            KeyCode::Char('r') => {
-                let Some(br) = self.branches.get(self.branch_selected).cloned() else {
-                    return;
-                };
-                self.modal = Some(ModalState::Input {
-                    title: "Rename Branch (r)".to_string(),
-                    prompt: format!("New name for branch '{}':", br.name),
-                    hint: None,
-                    value: TextInput::from(br.name.clone()),
-                    action: InputAction::RenameBranch { old: br.name },
-                });
+            self.modal = Some(ModalState::Confirm {
+                title: "Delete Branch (d)".to_string(),
+                question: format!("Delete local branch '{}'?", br.name),
+                command_preview: format!("git branch -d {}", br.name),
+                note: "Use force delete (-D) if the branch is not fully merged.".to_string(),
+                is_warning: true,
+                action: ConfirmAction::DeleteBranch {
+                    name: br.name,
+                    force: false,
+                },
+            });
+        } else if br.force_delete.matches(key) {
+            let Some(br) = self.branches.get(self.branch_selected).cloned() else {
+                return;
+            };
+            if br.is_current {
+                self.set_toast("Cannot delete the currently checked-out branch", true);
+                return;
             }
-            KeyCode::Char('d') => {
-                let Some(br) = self.branches.get(self.branch_selected).cloned() else {
-                    return;
-                };
-                if br.is_current {
-                    self.set_toast("Cannot delete the currently checked-out branch", true);
-                    return;
-                }
-                self.modal = Some(ModalState::Confirm {
-                    title: "Delete Branch (d)".to_string(),
-                    question: format!("Delete local branch '{}'?", br.name),
-                    command_preview: format!("git branch -d {}", br.name),
-                    note: "Use 'D' for force delete (-D) if the branch is not fully merged."
-                        .to_string(),
-                    is_warning: true,
-                    action: ConfirmAction::DeleteBranch {
-                        name: br.name,
-                        force: false,
-                    },
-                });
+            self.modal = Some(ModalState::Confirm {
+                title: "Force Delete Branch (D)".to_string(),
+                question: format!("Force delete branch '{}'?", br.name),
+                command_preview: format!("git branch -D {}", br.name),
+                note: "WARNING: Unmerged commits on this branch may become unreachable."
+                    .to_string(),
+                is_warning: true,
+                action: ConfirmAction::DeleteBranch {
+                    name: br.name,
+                    force: true,
+                },
+            });
+        } else if br.merge.matches(key) {
+            let Some(br) = self.branches.get(self.branch_selected).cloned() else {
+                return;
+            };
+            if br.is_current {
+                self.set_toast("Cannot merge a branch into itself", true);
+                return;
             }
-            KeyCode::Char('D') => {
-                let Some(br) = self.branches.get(self.branch_selected).cloned() else {
-                    return;
-                };
-                if br.is_current {
-                    self.set_toast("Cannot delete the currently checked-out branch", true);
-                    return;
-                }
-                self.modal = Some(ModalState::Confirm {
-                    title: "Force Delete Branch (D)".to_string(),
-                    question: format!("Force delete branch '{}'?", br.name),
-                    command_preview: format!("git branch -D {}", br.name),
-                    note: "WARNING: Unmerged commits on this branch may become unreachable."
-                        .to_string(),
-                    is_warning: true,
-                    action: ConfirmAction::DeleteBranch {
-                        name: br.name,
-                        force: true,
-                    },
-                });
-            }
-            KeyCode::Char('M') => {
-                let Some(br) = self.branches.get(self.branch_selected).cloned() else {
-                    return;
-                };
-                if br.is_current {
-                    self.set_toast("Cannot merge a branch into itself", true);
-                    return;
-                }
-                self.modal = Some(ModalState::Confirm {
-                    title: "Merge Branch (M)".to_string(),
-                    question: format!("Merge '{}' into '{}'?", br.name, self.current_branch),
-                    command_preview: format!("git merge --no-edit {}", br.name),
-                    note: "Ensure working tree is clean before merging.".to_string(),
-                    is_warning: false,
-                    action: ConfirmAction::MergeBranch(br.name),
-                });
-            }
-            _ => {}
+            self.modal = Some(ModalState::Confirm {
+                title: "Merge Branch (M)".to_string(),
+                question: format!("Merge '{}' into '{}'?", br.name, self.current_branch),
+                command_preview: format!("git merge --no-edit {}", br.name),
+                note: "Ensure working tree is clean before merging.".to_string(),
+                is_warning: false,
+                action: ConfirmAction::MergeBranch(br.name),
+            });
         }
     }
 
     fn handle_commits_key(&mut self, key: KeyEvent) {
-        match key.code {
-            KeyCode::Char('j') | KeyCode::Down => {
-                if !self.commits.is_empty() && self.commit_selected + 1 < self.commits.len() {
-                    self.commit_selected += 1;
-                    // Auto-load more commits near bottom
-                    if self.commit_selected + 5 >= self.commits.len()
-                        && self.commits.len() >= self.commit_limit
-                    {
-                        self.commit_limit += COMMIT_PAGE_SIZE;
-                        self.commits = commit::list_commits(&self.runner, self.commit_limit)
-                            .unwrap_or_default();
-                    }
-                    self.diff_source = DiffSource::Commits;
-                    self.refresh_diff();
+        let nav = &self.keybinds.navigation;
+        let cm = &self.keybinds.commits;
+        if nav.down.matches(key) {
+            if !self.commits.is_empty() && self.commit_selected + 1 < self.commits.len() {
+                self.commit_selected += 1;
+                // Auto-load more commits near bottom
+                if self.commit_selected + 5 >= self.commits.len()
+                    && self.commits.len() >= self.commit_limit
+                {
+                    self.commit_limit += COMMIT_PAGE_SIZE;
+                    self.commits = commit::list_commits(&self.runner, self.commit_limit)
+                        .unwrap_or_default();
                 }
-            }
-            KeyCode::Char('k') | KeyCode::Up => {
-                if self.commit_selected > 0 {
-                    self.commit_selected -= 1;
-                    self.diff_source = DiffSource::Commits;
-                    self.refresh_diff();
-                }
-            }
-            KeyCode::Char('g') | KeyCode::Home => {
-                self.commit_selected = 0;
                 self.diff_source = DiffSource::Commits;
                 self.refresh_diff();
             }
-            KeyCode::Char('G') | KeyCode::End => {
-                if !self.commits.is_empty() {
-                    self.commit_selected = self.commits.len() - 1;
-                    self.diff_source = DiffSource::Commits;
-                    self.refresh_diff();
-                }
-            }
-            KeyCode::Enter => {
+        } else if nav.up.matches(key) {
+            if self.commit_selected > 0 {
+                self.commit_selected -= 1;
                 self.diff_source = DiffSource::Commits;
                 self.refresh_diff();
-                self.return_panel_from_diff = Panel::Commits;
-                self.active_panel = Panel::Diff;
             }
-            KeyCode::Char(' ') => {
-                let Some(c) = self.selected_commit().cloned() else {
-                    return;
-                };
-                self.modal = Some(ModalState::Confirm {
-                    title: "Checkout Commit (Detached HEAD)".to_string(),
-                    question: format!("Checkout commit {} ({})?", c.short_hash, c.subject),
-                    command_preview: format!("git checkout {}", c.hash),
-                    note: "This puts your repository in detached HEAD state.".to_string(),
-                    is_warning: true,
-                    action: ConfirmAction::CheckoutCommit {
-                        hash: c.hash,
-                        short: c.short_hash,
-                    },
-                });
+        } else if nav.top.matches(key) {
+            self.commit_selected = 0;
+            self.diff_source = DiffSource::Commits;
+            self.refresh_diff();
+        } else if nav.bottom.matches(key) {
+            if !self.commits.is_empty() {
+                self.commit_selected = self.commits.len() - 1;
+                self.diff_source = DiffSource::Commits;
+                self.refresh_diff();
             }
-            KeyCode::Char('y') => {
-                if let Some(c) = self.selected_commit().cloned() {
-                    if copy_to_clipboard(&c.hash) {
-                        self.set_toast(format!("Copied hash: {}", c.hash), false);
-                    } else {
-                        self.set_toast(format!("Hash: {}", c.hash), false);
-                    }
+        } else if cm.inspect_diff.matches(key) {
+            self.diff_source = DiffSource::Commits;
+            self.refresh_diff();
+            self.return_panel_from_diff = Panel::Commits;
+            self.active_panel = Panel::Diff;
+        } else if cm.checkout.matches(key) {
+            let Some(c) = self.selected_commit().cloned() else {
+                return;
+            };
+            self.modal = Some(ModalState::Confirm {
+                title: "Checkout Commit (Detached HEAD)".to_string(),
+                question: format!("Checkout commit {} ({})?", c.short_hash, c.subject),
+                command_preview: format!("git checkout {}", c.hash),
+                note: "This puts your repository in detached HEAD state.".to_string(),
+                is_warning: true,
+                action: ConfirmAction::CheckoutCommit {
+                    hash: c.hash,
+                    short: c.short_hash,
+                },
+            });
+        } else if cm.copy_hash.matches(key) {
+            if let Some(c) = self.selected_commit().cloned() {
+                if copy_to_clipboard(&c.hash) {
+                    self.set_toast(format!("Copied hash: {}", c.hash), false);
+                } else {
+                    self.set_toast(format!("Hash: {}", c.hash), false);
                 }
             }
-            KeyCode::Char('t') => {
-                let Some(c) = self.selected_commit().cloned() else {
-                    return;
-                };
-                self.modal = Some(ModalState::Confirm {
-                    title: "Revert Commit (t)".to_string(),
-                    question: format!("Revert commit {} ({})?", c.short_hash, c.subject),
-                    command_preview: format!("git revert --no-edit {}", c.hash),
-                    note: "Creates a new commit that undoes the changes from this commit."
-                        .to_string(),
-                    is_warning: true,
-                    action: ConfirmAction::RevertCommit {
-                        hash: c.hash,
-                        short: c.short_hash,
-                    },
-                });
+        } else if cm.revert.matches(key) {
+            let Some(c) = self.selected_commit().cloned() else {
+                return;
+            };
+            self.modal = Some(ModalState::Confirm {
+                title: "Revert Commit (t)".to_string(),
+                question: format!("Revert commit {} ({})?", c.short_hash, c.subject),
+                command_preview: format!("git revert --no-edit {}", c.hash),
+                note: "Creates a new commit that undoes the changes from this commit.".to_string(),
+                is_warning: true,
+                action: ConfirmAction::RevertCommit {
+                    hash: c.hash,
+                    short: c.short_hash,
+                },
+            });
+        } else if cm.drop.matches(key) {
+            let Some(c) = self.selected_commit().cloned() else {
+                return;
+            };
+            if commit::commit_first_parent(&self.runner, &c.hash).is_none() {
+                self.set_toast("Cannot drop the initial (root) commit", true);
+                return;
             }
-            KeyCode::Char('d') => {
-                let Some(c) = self.selected_commit().cloned() else {
-                    return;
-                };
-                if commit::commit_first_parent(&self.runner, &c.hash).is_none() {
-                    self.set_toast("Cannot drop the initial (root) commit", true);
-                    return;
-                }
-                self.modal = Some(ModalState::Confirm {
-                    title: "Drop Commit (d)".to_string(),
-                    question: format!("Drop commit {} ({})?", c.short_hash, c.subject),
-                    command_preview: format!("git rebase --onto {}^ {}", c.short_hash, c.short_hash),
-                    note: "WARNING: Rewrites history and removes this commit's changes from disk!"
-                        .to_string(),
-                    is_warning: true,
-                    action: ConfirmAction::DropCommit {
-                        hash: c.hash,
-                        short: c.short_hash,
-                    },
-                });
-            }
-            _ => {}
+            self.modal = Some(ModalState::Confirm {
+                title: "Drop Commit (d)".to_string(),
+                question: format!("Drop commit {} ({})?", c.short_hash, c.subject),
+                command_preview: format!("git rebase --onto {}^ {}", c.short_hash, c.short_hash),
+                note: "WARNING: Rewrites history and removes this commit's changes from disk!"
+                    .to_string(),
+                is_warning: true,
+                action: ConfirmAction::DropCommit {
+                    hash: c.hash,
+                    short: c.short_hash,
+                },
+            });
         }
     }
 
     fn handle_diff_key(&mut self, key: KeyEvent) {
         let max_y = self.diff.lines.len().saturating_sub(1) as u16;
-        match key.code {
-            KeyCode::Esc => {
-                self.active_panel = self.return_panel_from_diff;
-            }
-            KeyCode::Char('j') | KeyCode::Down => {
-                self.diff_scroll_y = self.diff_scroll_y.saturating_add(1).min(max_y);
-            }
-            KeyCode::Char('k') | KeyCode::Up => {
-                self.diff_scroll_y = self.diff_scroll_y.saturating_sub(1);
-            }
-            KeyCode::Char('d') if key.modifiers.contains(KeyModifiers::CONTROL) => {
-                self.diff_scroll_y = self.diff_scroll_y.saturating_add(15).min(max_y);
-            }
-            KeyCode::Char('u') if key.modifiers.contains(KeyModifiers::CONTROL) => {
-                self.diff_scroll_y = self.diff_scroll_y.saturating_sub(15);
-            }
-            KeyCode::PageDown => {
-                self.diff_scroll_y = self.diff_scroll_y.saturating_add(20).min(max_y);
-            }
-            KeyCode::PageUp => {
-                self.diff_scroll_y = self.diff_scroll_y.saturating_sub(20);
-            }
-            KeyCode::Char('g') | KeyCode::Home => {
-                self.diff_scroll_y = 0;
-                self.diff_scroll_x = 0;
-            }
-            KeyCode::Char('G') | KeyCode::End => {
-                self.diff_scroll_y = max_y;
-            }
-            KeyCode::Char('l') | KeyCode::Right => {
-                self.diff_scroll_x = self.diff_scroll_x.saturating_add(4);
-            }
-            KeyCode::Char('h') | KeyCode::Left => {
-                self.diff_scroll_x = self.diff_scroll_x.saturating_sub(4);
-            }
-            _ => {}
+        let nav = &self.keybinds.navigation;
+        let d = &self.keybinds.diff;
+        if d.back.matches(key) {
+            self.active_panel = self.return_panel_from_diff;
+        } else if nav.down.matches(key) {
+            self.diff_scroll_y = self.diff_scroll_y.saturating_add(1).min(max_y);
+        } else if nav.up.matches(key) {
+            self.diff_scroll_y = self.diff_scroll_y.saturating_sub(1);
+        } else if d.half_page_down.matches(key) {
+            self.diff_scroll_y = self.diff_scroll_y.saturating_add(15).min(max_y);
+        } else if d.half_page_up.matches(key) {
+            self.diff_scroll_y = self.diff_scroll_y.saturating_sub(15);
+        } else if d.page_down.matches(key) {
+            self.diff_scroll_y = self.diff_scroll_y.saturating_add(20).min(max_y);
+        } else if d.page_up.matches(key) {
+            self.diff_scroll_y = self.diff_scroll_y.saturating_sub(20);
+        } else if nav.top.matches(key) {
+            self.diff_scroll_y = 0;
+            self.diff_scroll_x = 0;
+        } else if nav.bottom.matches(key) {
+            self.diff_scroll_y = max_y;
+        } else if d.scroll_right.matches(key) {
+            self.diff_scroll_x = self.diff_scroll_x.saturating_add(4);
+        } else if d.scroll_left.matches(key) {
+            self.diff_scroll_x = self.diff_scroll_x.saturating_sub(4);
         }
     }
 
@@ -1526,27 +1476,31 @@ impl App {
                 mut column,
             } => {
                 let max_back = self.hook_output.len().saturating_sub(1);
-                match key.code {
-                    KeyCode::Esc | KeyCode::Char('O' | 'q') => return,
-                    KeyCode::Up | KeyCode::Char('k') => back = (back + 1).min(max_back),
-                    KeyCode::Down | KeyCode::Char('j') => back = back.saturating_sub(1),
-                    KeyCode::PageUp => back = (back + 10).min(max_back),
-                    KeyCode::PageDown => back = back.saturating_sub(10),
-                    KeyCode::Home | KeyCode::Char('g') => back = max_back,
-                    KeyCode::End | KeyCode::Char('G') => back = 0,
-                    KeyCode::Left | KeyCode::Char('h') => column = column.saturating_sub(8),
-                    KeyCode::Right | KeyCode::Char('l') => column = column.saturating_add(8),
-                    _ => {}
+                let nav = &self.keybinds.navigation;
+                let m = &self.keybinds.modal;
+                if m.hook_close.matches(key) {
+                    return;
+                } else if nav.up.matches(key) {
+                    back = (back + 1).min(max_back);
+                } else if nav.down.matches(key) {
+                    back = back.saturating_sub(1);
+                } else if m.hook_page_up.matches(key) {
+                    back = (back + 10).min(max_back);
+                } else if m.hook_page_down.matches(key) {
+                    back = back.saturating_sub(10);
+                } else if nav.top.matches(key) {
+                    back = max_back;
+                } else if nav.bottom.matches(key) {
+                    back = 0;
+                } else if m.hook_left.matches(key) {
+                    column = column.saturating_sub(8);
+                } else if m.hook_right.matches(key) {
+                    column = column.saturating_add(8);
                 }
                 self.modal = Some(ModalState::HookOutput { back, column });
             }
             ModalState::Help | ModalState::Error { .. } => {
-                if matches!(
-                    key.code,
-                    KeyCode::Esc | KeyCode::Enter | KeyCode::Char('q') | KeyCode::Char('?')
-                ) {
-                    // Close modal
-                } else {
+                if !self.keybinds.modal.close.matches(key) {
                     self.modal = Some(modal);
                 }
             }
@@ -1555,43 +1509,37 @@ impl App {
                 mut description,
                 mut field,
             } => {
-                let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
-                match key.code {
-                    KeyCode::Esc => {
-                        self.save_commit_draft(summary.as_str(), description.as_str());
-                    }
-                    KeyCode::Tab | KeyCode::BackTab => {
-                        field = match field {
-                            CommitField::Summary => CommitField::Description,
-                            CommitField::Description => CommitField::Summary,
-                        };
-                        self.modal = Some(ModalState::Commit {
-                            summary,
-                            description,
-                            field,
-                        });
-                    }
-                    KeyCode::Char('s') if ctrl => {
-                        self.execute_commit(summary.as_str(), description.as_str());
-                    }
-                    KeyCode::Enter if field == CommitField::Summary => {
-                        self.execute_commit(summary.as_str(), description.as_str());
-                    }
-                    _ => {
-                        match field {
-                            CommitField::Summary => {
-                                summary.handle_key(key, false);
-                            }
-                            CommitField::Description => {
-                                description.handle_key(key, true);
-                            }
+                if self.keybinds.modal.commit_close.matches(key) {
+                    self.save_commit_draft(summary.as_str(), description.as_str());
+                } else if self.keybinds.modal.commit_toggle_field.matches(key) {
+                    field = match field {
+                        CommitField::Summary => CommitField::Description,
+                        CommitField::Description => CommitField::Summary,
+                    };
+                    self.modal = Some(ModalState::Commit {
+                        summary,
+                        description,
+                        field,
+                    });
+                } else if self.keybinds.modal.commit_submit.matches(key)
+                    || (field == CommitField::Summary
+                        && self.keybinds.modal.commit_submit_summary.matches(key))
+                {
+                    self.execute_commit(summary.as_str(), description.as_str());
+                } else {
+                    match field {
+                        CommitField::Summary => {
+                            summary.handle_key(key, false);
                         }
-                        self.modal = Some(ModalState::Commit {
-                            summary,
-                            description,
-                            field,
-                        });
+                        CommitField::Description => {
+                            description.handle_key(key, true);
+                        }
                     }
+                    self.modal = Some(ModalState::Commit {
+                        summary,
+                        description,
+                        field,
+                    });
                 }
             }
             ModalState::Input {
@@ -1600,12 +1548,12 @@ impl App {
                 hint,
                 mut value,
                 action,
-            } => match key.code {
-                KeyCode::Esc => {}
-                KeyCode::Enter => {
+            } => {
+                if self.keybinds.modal.input_cancel.matches(key) {
+                    // Close modal
+                } else if self.keybinds.modal.input_confirm.matches(key) {
                     self.execute_input_action(action, value.as_str().to_string());
-                }
-                _ => {
+                } else {
                     value.handle_key(key, false);
                     self.modal = Some(ModalState::Input {
                         title,
@@ -1615,7 +1563,7 @@ impl App {
                         action,
                     });
                 }
-            },
+            }
             ModalState::Confirm {
                 title,
                 question,
@@ -1623,12 +1571,12 @@ impl App {
                 note,
                 is_warning,
                 action,
-            } => match key.code {
-                KeyCode::Char('y') | KeyCode::Char('Y') | KeyCode::Enter => {
+            } => {
+                if self.keybinds.modal.confirm_yes.matches(key) {
                     self.execute_confirm_action(action);
-                }
-                KeyCode::Char('n') | KeyCode::Char('N') | KeyCode::Esc => {}
-                _ => {
+                } else if self.keybinds.modal.confirm_no.matches(key) {
+                    // Cancel
+                } else {
                     self.modal = Some(ModalState::Confirm {
                         title,
                         question,
@@ -1638,20 +1586,21 @@ impl App {
                         action,
                     });
                 }
-            },
-            ModalState::StashManager { mut selected } => match key.code {
-                KeyCode::Esc | KeyCode::Char('q') => {}
-                KeyCode::Char('j') | KeyCode::Down => {
+            }
+            ModalState::StashManager { mut selected } => {
+                let nav = &self.keybinds.navigation;
+                let m = &self.keybinds.modal;
+                if m.stash_close.matches(key) {
+                    // Close modal
+                } else if nav.down.matches(key) {
                     if !self.stashes.is_empty() && selected + 1 < self.stashes.len() {
                         selected += 1;
                     }
                     self.modal = Some(ModalState::StashManager { selected });
-                }
-                KeyCode::Char('k') | KeyCode::Up => {
+                } else if nav.up.matches(key) {
                     selected = selected.saturating_sub(1);
                     self.modal = Some(ModalState::StashManager { selected });
-                }
-                KeyCode::Char(' ') => {
+                } else if m.stash_apply.matches(key) {
                     if let Some(st) = self.stashes.get(selected).cloned() {
                         match commit::stash_apply(&self.runner, &st.reference) {
                             Ok(()) => {
@@ -1661,8 +1610,7 @@ impl App {
                             Err(e) => self.show_error("Stash Apply Error", e.to_string()),
                         }
                     }
-                }
-                KeyCode::Char('g') => {
+                } else if m.stash_pop.matches(key) {
                     if let Some(st) = self.stashes.get(selected).cloned() {
                         match commit::stash_pop(&self.runner, &st.reference) {
                             Ok(()) => {
@@ -1672,8 +1620,7 @@ impl App {
                             Err(e) => self.show_error("Stash Pop Error", e.to_string()),
                         }
                     }
-                }
-                KeyCode::Char('d') => {
+                } else if m.stash_drop.matches(key) {
                     if let Some(st) = self.stashes.get(selected).cloned() {
                         self.modal = Some(ModalState::Confirm {
                             title: "Drop Stash (d)".to_string(),
@@ -1684,11 +1631,10 @@ impl App {
                             action: ConfirmAction::DropStash(st.reference),
                         });
                     }
-                }
-                _ => {
+                } else {
                     self.modal = Some(ModalState::StashManager { selected });
                 }
-            },
+            }
         }
     }
 
@@ -1923,14 +1869,14 @@ impl App {
 
         // If a modal is open, allow left-clicking to dismiss Help/Error modals;
         // ignore other mouse clicks so confirmations/inputs aren't accidentally triggered.
-        if let Some(modal) = &self.modal {
-            if matches!(modal, ModalState::HookOutput { .. }) {
-                let key = match mouse.kind {
-                    MouseEventKind::ScrollUp => KeyCode::PageUp,
-                    MouseEventKind::ScrollDown => KeyCode::PageDown,
-                    _ => return,
-                };
-                self.handle_modal_key(KeyEvent::new(key, KeyModifiers::NONE));
+        if let Some(modal) = &mut self.modal {
+            if let ModalState::HookOutput { back, .. } = modal {
+                let max_back = self.hook_output.len().saturating_sub(1);
+                match mouse.kind {
+                    MouseEventKind::ScrollUp => *back = (*back + 10).min(max_back),
+                    MouseEventKind::ScrollDown => *back = back.saturating_sub(10),
+                    _ => {}
+                }
                 return;
             }
             if matches!(mouse.kind, MouseEventKind::Down(MouseButton::Left))

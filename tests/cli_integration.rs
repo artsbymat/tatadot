@@ -1568,3 +1568,125 @@ added = "#40a02b"
         ratatui::style::Color::Rgb(0xfa, 0xb3, 0x87)
     );
 }
+
+#[test]
+fn custom_keybinds_load_round_trip_drive_app_actions_and_update_hints() {
+    let dir = tempdir().unwrap();
+    let wt = canonicalize_path(dir.path()).unwrap().join("home");
+    let bare = wt.join(".dotfiles");
+    let cfg_path = dir.path().join("config.toml");
+    fs::create_dir_all(&wt).unwrap();
+
+    fs::write(
+        &cfg_path,
+        r#"
+[ui]
+show_hidden = true
+
+[ui.keybinds.global]
+quit = "Q"
+help = "F1"
+push = []
+
+[ui.keybinds.navigation]
+down = ["n", "down"]
+up = ["e", "up"]
+
+[ui.keybinds.file_manager]
+search = "ctrl+s"
+edit = "v"
+
+[ui.keybinds.modal]
+close = ["x", "esc"]
+"#,
+    )
+    .unwrap();
+
+    let cfg = Config::load_from(&cfg_path).unwrap();
+    let saved_path = dir.path().join("saved.toml");
+    cfg.save_to(&saved_path).unwrap();
+    let reloaded = Config::load_from(&saved_path).unwrap();
+    assert_eq!(reloaded.ui.keybinds, cfg.ui.keybinds);
+
+    // Invalid keybind fails clearly during config load.
+    let bad_path = dir.path().join("bad.toml");
+    fs::write(&bad_path, "[ui.keybinds.global]\nquit = \"ctrl+bogus\"\n").unwrap();
+    assert!(Config::load_from(&bad_path).is_err());
+
+    let init = Command::new(bin())
+        .args([
+            "-r",
+            ".dotfiles",
+            "-b",
+            "cachyos-lenovo",
+            "-n",
+            "Rahmat",
+            "-e",
+            "r@example.com",
+        ])
+        .arg(&wt)
+        .env("TATADOT_CONFIG", &cfg_path)
+        .output()
+        .unwrap();
+    assert!(init.status.success());
+
+    fs::write(wt.join("a.txt"), "a\n").unwrap();
+    fs::write(wt.join("b.txt"), "b\n").unwrap();
+
+    let mut app = App::new(
+        ResolvedRepo {
+            name: "home".into(),
+            work_tree: wt.clone(),
+            bare_repo: bare.clone(),
+        },
+        true,
+    );
+    app.keybinds = cfg.ui.keybinds.resolve();
+    app.active_panel = Panel::FileManager;
+
+    // Default 'q' no longer quits; custom 'Q' does.
+    app.handle_key(KeyEvent::new(KeyCode::Char('q'), KeyModifiers::NONE));
+    assert!(!app.should_quit);
+
+    // Custom navigation 'n' moves down, 'e' moves up.
+    assert_eq!(app.file_manager.selected, 0);
+    app.handle_key(KeyEvent::new(KeyCode::Char('n'), KeyModifiers::NONE));
+    assert_eq!(app.file_manager.selected, 1);
+    app.handle_key(KeyEvent::new(KeyCode::Char('e'), KeyModifiers::NONE));
+    assert_eq!(app.file_manager.selected, 0);
+
+    // Custom 'ctrl+s' opens file search.
+    app.handle_key(KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL));
+    assert!(app.file_manager.search_active);
+    app.handle_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+    assert!(!app.file_manager.search_active);
+
+    // Custom F1 opens Help modal, Help modal reflects custom keys, and custom 'x' closes it.
+    app.handle_key(KeyEvent::new(KeyCode::F(1), KeyModifiers::NONE));
+    assert!(matches!(app.modal, Some(ModalState::Help)));
+
+    let mut terminal = Terminal::new(TestBackend::new(120, 36)).unwrap();
+    terminal.draw(|frame| ui::render(frame, &mut app)).unwrap();
+    let buf = terminal.backend().buffer();
+    let screen: String = (0..36)
+        .map(|y| {
+            (0..120)
+                .map(|x| buf[(x, y)].symbol())
+                .collect::<String>()
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(screen.contains("Keybindings Reference (F1)"));
+    assert!(screen.contains("Ctrl+s: filter"));
+
+    app.handle_key(KeyEvent::new(KeyCode::Char('x'), KeyModifiers::NONE));
+    assert!(app.modal.is_none());
+
+    // Disabled push ('P') does nothing.
+    app.handle_key(KeyEvent::new(KeyCode::Char('P'), KeyModifiers::SHIFT));
+    assert!(app.modal.is_none());
+
+    // Custom 'Q' quits cleanly.
+    app.handle_key(KeyEvent::new(KeyCode::Char('Q'), KeyModifiers::SHIFT));
+    assert!(app.should_quit);
+}

@@ -10,8 +10,14 @@ use crate::app::{App, Panel};
 
 pub fn render(frame: &mut Frame, app: &App, area: Rect) {
     let t = &app.theme.footer;
+    let kb = &app.keybinds;
     if let (Some(stage), Some(elapsed)) = (app.switch_stage, app.switch_elapsed()) {
-        let status = Paragraph::new(switch_status(stage, elapsed)).style(
+        let status = Paragraph::new(switch_status(
+            stage,
+            elapsed,
+            &kb.global.hook_output.primary(),
+        ))
+        .style(
             Style::default()
                 .bg(t.bg)
                 .fg(t.switch_status)
@@ -38,32 +44,83 @@ pub fn render(frame: &mut Frame, app: &App, area: Rect) {
         ))
     } else {
         let hint = match app.active_panel {
-            Panel::FileManager if app.file_manager.search_active => {
-                " Type to filter │ Enter: lock │ Esc: clear search"
-            }
-            Panel::FileManager => {
-                " /: filter │ Ctrl+f: find │ Enter: open │ Space: track │ u: untrack │ ?: help"
-            }
-            Panel::WorkingDir => {
-                " <space>: stage │ a: all │ c/C: commit │ d: discard │ s/S: stash │ e: edit │ P: push │ p: pull │ ?: help"
-            }
-            Panel::Branches => {
-                " <space>/Enter: checkout │ n: new │ r: rename │ d/D: delete │ M: merge │ P: push │ p: pull │ f: fetch │ ?: help"
-            }
-            Panel::Commits => {
-                " Enter: inspect diff │ <space>: checkout │ d: drop │ t: revert │ y: copy hash │ P: push │ p: pull │ ?: help"
-            }
-            Panel::Diff => {
-                " j/k: scroll │ Ctrl+d/u: page │ h/l: horiz │ g/G: top/bottom │ Esc: back │ ?: help"
-            }
+            Panel::FileManager if app.file_manager.search_active => format!(
+                " Type to filter │ {}: lock │ {}: clear search",
+                kb.file_manager.search_confirm.primary(),
+                kb.file_manager.search_cancel.primary(),
+            ),
+            Panel::FileManager => format!(
+                " {}: filter │ {}: find │ {}: open │ {}: track │ {}: untrack │ {}: help",
+                kb.file_manager.search.primary(),
+                kb.file_manager.recursive_search.primary(),
+                kb.file_manager.open.primary(),
+                kb.file_manager.track.primary(),
+                kb.file_manager.untrack.primary(),
+                kb.global.help.primary(),
+            ),
+            Panel::WorkingDir => format!(
+                " {}: stage │ {}: all │ {}/{}: commit │ {}: discard │ {}/{}: stash │ {}: edit │ {}: push │ {}: pull │ {}: help",
+                kb.working_dir.toggle_stage.primary(),
+                kb.working_dir.toggle_stage_all.primary(),
+                kb.working_dir.commit.primary(),
+                kb.working_dir.commit_editor.primary(),
+                kb.working_dir.discard.primary(),
+                kb.working_dir.stash_push.primary(),
+                kb.working_dir.stash_manager.primary(),
+                kb.working_dir.edit.primary(),
+                kb.global.push.primary(),
+                kb.global.pull.primary(),
+                kb.global.help.primary(),
+            ),
+            Panel::Branches => format!(
+                " {}: checkout │ {}: new │ {}: rename │ {}/{}: delete │ {}: merge │ {}: push │ {}: pull │ {}: fetch │ {}: help",
+                kb.branches.checkout.joined(2),
+                kb.branches.new.primary(),
+                kb.branches.rename.primary(),
+                kb.branches.delete.primary(),
+                kb.branches.force_delete.primary(),
+                kb.branches.merge.primary(),
+                kb.global.push.primary(),
+                kb.global.pull.primary(),
+                kb.global.fetch.primary(),
+                kb.global.help.primary(),
+            ),
+            Panel::Commits => format!(
+                " {}: inspect diff │ {}: checkout │ {}: drop │ {}: revert │ {}: copy hash │ {}: push │ {}: pull │ {}: help",
+                kb.commits.inspect_diff.primary(),
+                kb.commits.checkout.primary(),
+                kb.commits.drop.primary(),
+                kb.commits.revert.primary(),
+                kb.commits.copy_hash.primary(),
+                kb.global.push.primary(),
+                kb.global.pull.primary(),
+                kb.global.help.primary(),
+            ),
+            Panel::Diff => format!(
+                " {}/{}: scroll │ {}/{}: page │ {}/{}: horiz │ {}/{}: top/bottom │ {}: back │ {}: help",
+                kb.navigation.down.primary(),
+                kb.navigation.up.primary(),
+                kb.diff.half_page_down.primary(),
+                kb.diff.half_page_up.primary(),
+                kb.diff.scroll_left.primary(),
+                kb.diff.scroll_right.primary(),
+                kb.navigation.top.primary(),
+                kb.navigation.bottom.primary(),
+                kb.diff.back.primary(),
+                kb.global.help.primary(),
+            ),
         };
         Line::from(Span::styled(hint, Style::default().fg(t.hint)))
     };
 
     let hint = if app.hook_output.is_empty() {
-        "[1-5] Panel"
+        format!(
+            "[{}-{}] Panel",
+            kb.global.panel_1.primary(),
+            kb.global.panel_5.primary()
+        )
     } else {
-        "O: Hook output"
+        format!("{}: Hook output", kb.global.hook_output.primary())
     };
     let right = Line::from(Span::styled(
         format!("{hint} │ v{} ", env!("CARGO_PKG_VERSION")),
@@ -79,11 +136,11 @@ pub fn render(frame: &mut Frame, app: &App, area: Rect) {
     );
 }
 
-fn switch_status(stage: &str, elapsed: Duration) -> String {
+fn switch_status(stage: &str, elapsed: Duration, output_key: &str) -> String {
     const FRAMES: [char; 4] = ['|', '/', '-', '\\'];
     let frame = (elapsed.as_millis() / 80) % FRAMES.len() as u128;
     format!(
-        " {} {stage} {}s │ O: output",
+        " {} {stage} {}s │ {output_key}: output",
         FRAMES[frame as usize],
         elapsed.as_secs()
     )
@@ -97,15 +154,15 @@ mod tests {
     fn switch_status_animates_and_shows_elapsed_time() {
         let stage = "Pre-hook";
         assert_eq!(
-            switch_status(stage, Duration::ZERO),
+            switch_status(stage, Duration::ZERO, "O"),
             " | Pre-hook 0s │ O: output"
         );
         assert_eq!(
-            switch_status(stage, Duration::from_millis(80)),
+            switch_status(stage, Duration::from_millis(80), "O"),
             " / Pre-hook 0s │ O: output"
         );
         assert_eq!(
-            switch_status(stage, Duration::from_secs(60)),
+            switch_status(stage, Duration::from_secs(60), "O"),
             " - Pre-hook 60s │ O: output"
         );
     }

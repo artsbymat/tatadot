@@ -166,6 +166,7 @@ To unregister that project, run `tatadot remove nvim-config`. Its files, history
 All TUI colors can be customized under `[ui.theme]` in `config.toml`. Every field is optional; omitted keys fall back to the base palette under `[ui.theme]`, and then to terminal-native ANSI defaults (`reset` keeps terminal transparency).
 
 Supported color values:
+
 - Hex RGB: `"#rrggbb"` or `"#rgb"` (e.g. `"#a6e3a1"`, `"#f0a"`)
 - ANSI names: `"reset"`, `"black"`, `"red"`, `"green"`, `"yellow"`, `"blue"`, `"magenta"`, `"cyan"`, `"gray"`, `"dark_gray"`, `"light_red"`, `"light_green"`, `"light_yellow"`, `"light_blue"`, `"light_magenta"`, `"light_cyan"`, `"white"`
 - 256-color index: `"0"`..`"255"`
@@ -225,6 +226,61 @@ magenta = "magenta"
 # bg, fg, border, border_unfocused, border_info, border_warning, border_error, border_accent,
 # hint, prompt, input_prefix, input_hint, command_preview, confirm_ok, confirm_cancel,
 # summary_warn, summary_over, help_global, help_file_manager, help_working_dir, help_git
+```
+
+### Custom keybinds
+
+All TUI keybinds can be customized under `[ui.keybinds]` in `config.toml`. Every key is optional and falls back to its default. Each value accepts a single key string (`"q"`), a list of keys (`["j", "down"]`), or an empty list (`[]`) to disable the action.
+
+Supported key names:
+
+- Printable characters (case-sensitive): `"j"`, `"G"`, `"?"`, `"/"`, `"~"`, `"+"`
+- Modifiers: `"ctrl+..."`, `"alt+..."`, `"shift+..."` (e.g. `"ctrl+f"`, `"shift+tab"`, `"alt+j"`)
+- Special keys: `"space"`, `"enter"`, `"esc"`, `"tab"`, `"shift+tab"` (`"backtab"`), `"backspace"`, `"delete"`, `"insert"`, `"up"`, `"down"`, `"left"`, `"right"`, `"home"`, `"end"`, `"pageup"`, `"pagedown"`, `"f1"`..`"f24"`
+
+```toml
+[ui.keybinds.global]
+# quit = "q", force_quit = "ctrl+c", help = "?", hook_output = "O",
+# panel_1 = "1", panel_2 = "2", panel_3 = "3", panel_4 = "4", panel_5 = "5",
+# next_panel = "tab", prev_panel = "shift+tab",
+# column_left = "H", column_right = "L",
+# refresh = ["R", "f5"], fetch = "f", pull = "p", push = "P"
+
+[ui.keybinds.navigation]
+# down = ["j", "down"], up = ["k", "up"], top = ["g", "home"], bottom = ["G", "end"]
+
+[ui.keybinds.file_manager]
+# open = "enter", enter_dir = ["l", "right"], parent = ["backspace", "h", "left"],
+# root = "~", toggle_hidden = ".", search = "/", clear_search = "esc",
+# search_confirm = "enter", search_cancel = "esc", recursive_search = "ctrl+f",
+# track = ["space", "a"], untrack = "u", edit = "e"
+
+[ui.keybinds.working_dir]
+# inspect_diff = "enter", toggle_stage = "space", toggle_stage_all = "a",
+# commit = "c", commit_editor = "C", amend = "A", discard = "d",
+# stash_push = "s", stash_manager = "S", edit = "e"
+
+[ui.keybinds.branches]
+# checkout = ["space", "enter"], new = "n", rename = "r",
+# delete = "d", force_delete = "D", merge = "M"
+
+[ui.keybinds.commits]
+# inspect_diff = "enter", checkout = "space", copy_hash = "y", revert = "t", drop = "d"
+
+[ui.keybinds.diff]
+# back = "esc", half_page_down = "ctrl+d", half_page_up = "ctrl+u",
+# page_down = "pagedown", page_up = "pageup",
+# scroll_left = ["h", "left"], scroll_right = ["l", "right"]
+
+[ui.keybinds.modal]
+# close = ["esc", "enter", "q", "?"],
+# confirm_yes = ["y", "Y", "enter"], confirm_no = ["n", "N", "esc"],
+# input_confirm = "enter", input_cancel = "esc",
+# commit_submit = "ctrl+s", commit_submit_summary = "enter",
+# commit_toggle_field = ["tab", "shift+tab"], commit_close = "esc",
+# stash_close = ["esc", "q"], stash_apply = "space", stash_pop = "g", stash_drop = "d",
+# hook_close = ["esc", "O", "q"], hook_page_up = "pageup", hook_page_down = "pagedown",
+# hook_left = ["h", "left"], hook_right = ["l", "right"]
 ```
 
 ### Branch switch hooks

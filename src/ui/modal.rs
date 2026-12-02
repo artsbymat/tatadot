@@ -5,29 +5,31 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, Clear, ListItem, ListState, Paragraph, Wrap};
 
 use crate::app::{App, CommitField, ModalState, TextInput};
+use crate::keybinds::Keybinds;
 use crate::theme::ModalTheme;
 use crate::ui::{border_type, centered_rect, is_basic_tty, styled_list};
 
 pub fn render(frame: &mut Frame, app: &App, modal: &ModalState, area: Rect) {
     let t = &app.theme.modal;
+    let kb = &app.keybinds;
     match modal {
-        ModalState::Help => render_help(frame, t, area),
+        ModalState::Help => render_help(frame, t, kb, area),
         ModalState::HookOutput { back, column } => {
             render_hook_output(frame, app, *back, *column, area);
         }
-        ModalState::Error { title, message } => render_error(frame, title, message, t, area),
+        ModalState::Error { title, message } => render_error(frame, title, message, t, kb, area),
         ModalState::Commit {
             summary,
             description,
             field,
-        } => render_commit(frame, summary, description, *field, t, area),
+        } => render_commit(frame, summary, description, *field, t, kb, area),
         ModalState::Input {
             title,
             prompt,
             hint,
             value,
             ..
-        } => render_input(frame, title, prompt, hint.as_deref(), value, t, area),
+        } => render_input(frame, title, prompt, hint.as_deref(), value, t, kb, area),
         ModalState::Confirm {
             title,
             question,
@@ -43,6 +45,7 @@ pub fn render(frame: &mut Frame, app: &App, modal: &ModalState, area: Rect) {
             note,
             *is_warning,
             t,
+            kb,
             area,
         ),
         ModalState::StashManager { selected } => render_stash_manager(frame, app, *selected, area),
@@ -51,13 +54,23 @@ pub fn render(frame: &mut Frame, app: &App, modal: &ModalState, area: Rect) {
 
 fn render_hook_output(frame: &mut Frame, app: &App, back: usize, column: u16, area: Rect) {
     let t = &app.theme.modal;
+    let kb = &app.keybinds;
     let rect = centered_rect(85, area.height.saturating_sub(6), area);
     let title = match app.switch_stage {
         Some(stage) => format!("Hook output · {stage}"),
         None => "Hook output".to_string(),
     };
+    let footer = format!(
+        " {}/{} Scroll · {}/{} Pan · {} Follow · {} Close ",
+        kb.navigation.up.primary(),
+        kb.navigation.down.primary(),
+        kb.modal.hook_left.primary(),
+        kb.modal.hook_right.primary(),
+        kb.navigation.bottom.primary(),
+        kb.modal.hook_close.primary(),
+    );
     let block = popup_block(&title, t.border_info, t).title_bottom(
-        Line::from(" ↑/↓ Scroll · ←/→ Pan · End Follow · Esc Close ")
+        Line::from(footer)
             .right_aligned()
             .style(Style::default().fg(t.hint)),
     );
@@ -164,6 +177,7 @@ fn render_commit(
     description: &TextInput,
     field: CommitField,
     t: &ModalTheme,
+    kb: &Keybinds,
     area: Rect,
 ) {
     let width = (area.width.saturating_mul(2) / 3)
@@ -244,14 +258,19 @@ fn render_commit(
                 .style(Style::default().fg(desc_border).add_modifier(Modifier::BOLD)),
         )
         .title(
-            Line::from(" <Tab> toggle focus ")
+            Line::from(format!(" <{}> toggle focus ", kb.modal.commit_toggle_field.primary()))
                 .alignment(Alignment::Right)
                 .style(Style::default().fg(t.prompt)),
         )
         .title_bottom(
-            Line::from(" <Enter/Ctrl+S> commit │ <Esc> close ")
-                .alignment(Alignment::Right)
-                .style(Style::default().fg(t.hint)),
+            Line::from(format!(
+                " <{}/{}> commit │ <{}> close ",
+                kb.modal.commit_submit_summary.primary(),
+                kb.modal.commit_submit.primary(),
+                kb.modal.commit_close.primary(),
+            ))
+            .alignment(Alignment::Right)
+            .style(Style::default().fg(t.hint)),
         );
     let desc_inner = desc_block.inner(desc_rect);
     let desc_inner_w = desc_inner.width as usize;
@@ -280,6 +299,7 @@ fn render_commit(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn render_input(
     frame: &mut Frame,
     title: &str,
@@ -287,6 +307,7 @@ fn render_input(
     hint: Option<&str>,
     value: &TextInput,
     t: &ModalTheme,
+    kb: &Keybinds,
     area: Rect,
 ) {
     let width = (area.width.saturating_mul(2) / 3)
@@ -308,9 +329,13 @@ fn render_input(
                 .style(Style::default().fg(t.border).add_modifier(Modifier::BOLD)),
         )
         .title_bottom(
-            Line::from(" <Enter> confirm │ <Esc> cancel ")
-                .alignment(Alignment::Right)
-                .style(Style::default().fg(t.hint)),
+            Line::from(format!(
+                " <{}> confirm │ <{}> cancel ",
+                kb.modal.input_confirm.primary(),
+                kb.modal.input_cancel.primary(),
+            ))
+            .alignment(Alignment::Right)
+            .style(Style::default().fg(t.hint)),
         );
     let inner = block.inner(rect);
     frame.render_widget(block, rect);
@@ -399,6 +424,7 @@ fn render_confirm(
     note: &str,
     is_warning: bool,
     t: &ModalTheme,
+    kb: &Keybinds,
     area: Rect,
 ) {
     let width = (area.width.saturating_mul(2) / 3)
@@ -434,13 +460,16 @@ fn render_confirm(
         .title_bottom(
             Line::from(vec![
                 Span::styled(
-                    " [y/Enter] Confirm ",
+                    format!(" [{}] Confirm ", kb.modal.confirm_yes.joined(2)),
                     Style::default()
                         .fg(t.confirm_ok)
                         .add_modifier(Modifier::BOLD),
                 ),
                 Span::styled("│", Style::default().fg(t.prompt)),
-                Span::styled(" [n/Esc] Cancel ", Style::default().fg(t.confirm_cancel)),
+                Span::styled(
+                    format!(" [{}] Cancel ", kb.modal.confirm_no.joined(2)),
+                    Style::default().fg(t.confirm_cancel),
+                ),
             ])
             .alignment(Alignment::Right),
         );
@@ -487,7 +516,14 @@ fn render_confirm(
     );
 }
 
-fn render_error(frame: &mut Frame, title: &str, message: &str, t: &ModalTheme, area: Rect) {
+fn render_error(
+    frame: &mut Frame,
+    title: &str,
+    message: &str,
+    t: &ModalTheme,
+    kb: &Keybinds,
+    area: Rect,
+) {
     let clean = crate::git::sanitize_terminal_text(message);
     let width = (area.width.saturating_mul(3) / 4)
         .clamp(58, 86)
@@ -512,7 +548,7 @@ fn render_error(frame: &mut Frame, title: &str, message: &str, t: &ModalTheme, a
                 .style(Style::default().fg(t.border_error).add_modifier(Modifier::BOLD)),
         )
         .title_bottom(
-            Line::from(" <Esc/Enter> close ")
+            Line::from(format!(" <{}> close ", kb.modal.close.joined(2)))
                 .alignment(Alignment::Right)
                 .style(Style::default().fg(t.hint)),
         );
@@ -529,10 +565,12 @@ fn render_error(frame: &mut Frame, title: &str, message: &str, t: &ModalTheme, a
 
 fn render_stash_manager(frame: &mut Frame, app: &App, selected: usize, area: Rect) {
     let t = &app.theme.modal;
+    let kb = &app.keybinds;
     let rect = centered_rect(64, 15, area);
     frame.render_widget(Clear, rect);
 
-    let outer = popup_block("Stash Manager (S)", t.border_accent, t);
+    let title = format!("Stash Manager ({})", kb.working_dir.stash_manager.primary());
+    let outer = popup_block(&title, t.border_accent, t);
     let inner = outer.inner(rect);
     frame.render_widget(outer, rect);
 
@@ -543,8 +581,11 @@ fn render_stash_manager(frame: &mut Frame, app: &App, selected: usize, area: Rec
 
     if app.stashes.is_empty() {
         frame.render_widget(
-            Paragraph::new(" No stashes stored. Press 's' in [2] Working Directory to stash changes.")
-                .style(Style::default().fg(t.prompt)),
+            Paragraph::new(format!(
+                " No stashes stored. Press '{}' in [2] Working Directory to stash changes.",
+                kb.working_dir.stash_push.primary()
+            ))
+            .style(Style::default().fg(t.prompt)),
             chunks[0],
         );
     } else {
@@ -570,17 +611,28 @@ fn render_stash_manager(frame: &mut Frame, app: &App, selected: usize, area: Rec
     }
 
     frame.render_widget(
-        Paragraph::new(" <space> Apply │ g Pop │ d Drop │ <Esc> Close")
-            .style(Style::default().fg(t.hint)),
+        Paragraph::new(format!(
+            " {} Apply │ {} Pop │ {} Drop │ {} Close",
+            kb.modal.stash_apply.primary(),
+            kb.modal.stash_pop.primary(),
+            kb.modal.stash_drop.primary(),
+            kb.modal.stash_close.primary(),
+        ))
+        .style(Style::default().fg(t.hint)),
         chunks[1],
     );
 }
 
-fn render_help(frame: &mut Frame, t: &ModalTheme, area: Rect) {
+fn help_row(keys: String, desc: &str) -> Line<'static> {
+    Line::from(format!("  {keys:<11}{desc}"))
+}
+
+fn render_help(frame: &mut Frame, t: &ModalTheme, kb: &Keybinds, area: Rect) {
     let rect = centered_rect(76, 22, area);
     frame.render_widget(Clear, rect);
 
-    let outer = popup_block("Keybindings Reference (?)", t.border_accent, t);
+    let title = format!("Keybindings Reference ({})", kb.global.help.primary());
+    let outer = popup_block(&title, t.border_accent, t);
     let inner = outer.inner(rect);
     frame.render_widget(outer, rect);
 
@@ -601,14 +653,43 @@ fn render_help(frame: &mut Frame, t: &ModalTheme, area: Rect) {
                 .fg(t.help_global)
                 .add_modifier(Modifier::BOLD),
         )),
-        Line::from("  1-5        Jump to panel [1]-[5]"),
-        Line::from("  Tab/S-Tab  Next / Previous panel"),
-        Line::from("  H / L      Move left / right column"),
-        Line::from("  j/k, g/G   Cursor down/up, top/bottom"),
-        Line::from("  p / P / f  Pull / Push / Fetch"),
-        Line::from("  R / F5     Refresh git & fs state"),
-        Line::from("  O          Hook output"),
-        Line::from("  ? / q      Help / Quit"),
+        help_row(
+            format!("{}-{}", kb.global.panel_1.primary(), kb.global.panel_5.primary()),
+            "Jump to panel [1]-[5]",
+        ),
+        help_row(
+            format!("{}/{}", kb.global.next_panel.primary(), kb.global.prev_panel.primary()),
+            "Next / Previous panel",
+        ),
+        help_row(
+            format!("{} / {}", kb.global.column_left.primary(), kb.global.column_right.primary()),
+            "Move left / right column",
+        ),
+        help_row(
+            format!(
+                "{}/{}, {}/{}",
+                kb.navigation.down.primary(),
+                kb.navigation.up.primary(),
+                kb.navigation.top.primary(),
+                kb.navigation.bottom.primary()
+            ),
+            "Cursor down/up, top/bottom",
+        ),
+        help_row(
+            format!(
+                "{} / {} / {}",
+                kb.global.pull.primary(),
+                kb.global.push.primary(),
+                kb.global.fetch.primary()
+            ),
+            "Pull / Push / Fetch",
+        ),
+        help_row(kb.global.refresh.joined(2), "Refresh git & fs state"),
+        help_row(kb.global.hook_output.primary(), "Hook output"),
+        help_row(
+            format!("{} / {}", kb.global.help.primary(), kb.global.quit.primary()),
+            "Help / Quit",
+        ),
         Line::from(""),
         Line::from(Span::styled(
             " [1] File Manager",
@@ -616,13 +697,24 @@ fn render_help(frame: &mut Frame, t: &ModalTheme, area: Rect) {
                 .fg(t.help_file_manager)
                 .add_modifier(Modifier::BOLD),
         )),
-        Line::from("  Enter / l  Enter folder"),
-        Line::from("  Bksp / h   Parent (locked to root)"),
-        Line::from("  space / a  Track file/dir (git add)"),
-        Line::from("  u          Untrack (git rm --cached)"),
-        Line::from("  /  .  ~    Search / Hidden / Root"),
-        Line::from("  Ctrl+f     Recursive file search"),
-        Line::from("  e          Edit file in $EDITOR"),
+        help_row(
+            format!("{}/{}", kb.file_manager.open.primary(), kb.file_manager.enter_dir.primary()),
+            "Enter folder / preview",
+        ),
+        help_row(kb.file_manager.parent.joined(2), "Parent (locked to root)"),
+        help_row(kb.file_manager.track.joined(2), "Track file/dir (git add)"),
+        help_row(kb.file_manager.untrack.primary(), "Untrack (git rm --cached)"),
+        help_row(
+            format!(
+                "{} {} {}",
+                kb.file_manager.search.primary(),
+                kb.file_manager.toggle_hidden.primary(),
+                kb.file_manager.root.primary()
+            ),
+            "Search / Hidden / Root",
+        ),
+        help_row(kb.file_manager.recursive_search.primary(), "Recursive file search"),
+        help_row(kb.file_manager.edit.primary(), "Edit file in $EDITOR"),
     ]);
 
     let right = Paragraph::new(vec![
@@ -632,13 +724,19 @@ fn render_help(frame: &mut Frame, t: &ModalTheme, area: Rect) {
                 .fg(t.help_working_dir)
                 .add_modifier(Modifier::BOLD),
         )),
-        Line::from("  space      Toggle stage / unstage"),
-        Line::from("  a          Stage / unstage all"),
-        Line::from("  c / C      Commit popup / $EDITOR"),
-        Line::from("  A          Amend last commit"),
-        Line::from("  d          Discard file changes"),
-        Line::from("  s / S      Stash push / Stash Manager"),
-        Line::from("  e          Edit file in $EDITOR"),
+        help_row(kb.working_dir.toggle_stage.primary(), "Toggle stage / unstage"),
+        help_row(kb.working_dir.toggle_stage_all.primary(), "Stage / unstage all"),
+        help_row(
+            format!("{} / {}", kb.working_dir.commit.primary(), kb.working_dir.commit_editor.primary()),
+            "Commit popup / $EDITOR",
+        ),
+        help_row(kb.working_dir.amend.primary(), "Amend last commit"),
+        help_row(kb.working_dir.discard.primary(), "Discard file changes"),
+        help_row(
+            format!("{} / {}", kb.working_dir.stash_push.primary(), kb.working_dir.stash_manager.primary()),
+            "Stash push / Stash Manager",
+        ),
+        help_row(kb.working_dir.edit.primary(), "Edit file in $EDITOR"),
         Line::from(""),
         Line::from(Span::styled(
             " [3] Branches & [4] Commits & [5] Diff",
@@ -646,20 +744,41 @@ fn render_help(frame: &mut Frame, t: &ModalTheme, area: Rect) {
                 .fg(t.help_git)
                 .add_modifier(Modifier::BOLD),
         )),
-        Line::from("  space      Checkout branch / commit"),
-        Line::from("  n / r      New / Rename branch"),
-        Line::from("  d / D      Delete / Force delete branch"),
-        Line::from("  M          Merge branch into HEAD"),
-        Line::from("  Enter      Focus [5] Diff viewer"),
-        Line::from("  y / t / d  Copy / Revert / Drop commit"),
-        Line::from("  Ctrl+d/u   Page scroll in [5] Diff"),
+        help_row(kb.branches.checkout.primary(), "Checkout branch / commit"),
+        help_row(
+            format!("{} / {}", kb.branches.new.primary(), kb.branches.rename.primary()),
+            "New / Rename branch",
+        ),
+        help_row(
+            format!("{} / {}", kb.branches.delete.primary(), kb.branches.force_delete.primary()),
+            "Delete / Force delete branch",
+        ),
+        help_row(kb.branches.merge.primary(), "Merge branch into HEAD"),
+        help_row(kb.commits.inspect_diff.primary(), "Focus [5] Diff viewer"),
+        help_row(
+            format!(
+                "{} / {} / {}",
+                kb.commits.copy_hash.primary(),
+                kb.commits.revert.primary(),
+                kb.commits.drop.primary()
+            ),
+            "Copy / Revert / Drop commit",
+        ),
+        help_row(
+            format!(
+                "{}/{}",
+                kb.diff.half_page_down.primary(),
+                kb.diff.half_page_up.primary()
+            ),
+            "Page scroll in [5] Diff",
+        ),
     ]);
 
     frame.render_widget(left, cols[0]);
     frame.render_widget(right, cols[1]);
 
     frame.render_widget(
-        Paragraph::new(" Press <Esc>, <Enter>, or '?' to close")
+        Paragraph::new(format!(" Press {} to close", kb.modal.close.joined(3)))
             .style(Style::default().fg(t.hint)),
         chunks[1],
     );
@@ -715,6 +834,7 @@ mod tests {
         let summary = TextInput::from("feat: test");
         let description = TextInput::from("line 1 \nline 2");
         let theme = crate::theme::Theme::default();
+        let kb = Keybinds::default();
         terminal
             .draw(|f| {
                 render_commit(
@@ -723,6 +843,7 @@ mod tests {
                     &description,
                     CommitField::Description,
                     &theme.modal,
+                    &kb,
                     f.area(),
                 )
             })
@@ -741,6 +862,7 @@ mod tests {
 
         let value = TextInput::from("dev-🚀");
         let theme = crate::theme::Theme::default();
+        let kb = Keybinds::default();
         terminal
             .draw(|f| {
                 render_input(
@@ -750,6 +872,7 @@ mod tests {
                     None,
                     &value,
                     &theme.modal,
+                    &kb,
                     f.area(),
                 )
             })
