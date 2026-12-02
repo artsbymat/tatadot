@@ -1372,3 +1372,99 @@ fn branch_switch_hooks_follow_the_destination_and_report_failures() {
         matches!(app.modal.take(), Some(ModalState::Error { message, .. }) if message.contains("Switched to 'minimalist'"))
     );
 }
+
+#[test]
+fn commits_track_and_render_pushed_vs_unpushed_status() {
+    let dir = tempdir().unwrap();
+    let wt = canonicalize_path(dir.path()).unwrap().join("home");
+    let bare = wt.join(".dotfiles");
+    let remote_bare = dir.path().join("origin.git");
+    let cfg = dir.path().join("config.toml");
+    fs::create_dir_all(&wt).unwrap();
+
+    let init_remote = Command::new("git")
+        .args(["init", "--bare"])
+        .arg(&remote_bare)
+        .output()
+        .unwrap();
+    assert!(init_remote.status.success());
+
+    let init = Command::new(bin())
+        .args([
+            "-r",
+            ".dotfiles",
+            "-b",
+            "cachyos-lenovo",
+            "-n",
+            "Rahmat",
+            "-e",
+            "r@example.com",
+        ])
+        .arg(&wt)
+        .env("TATADOT_CONFIG", &cfg)
+        .output()
+        .unwrap();
+    assert!(init.status.success());
+
+    let runner = GitRunner::new(bare.clone(), wt.clone());
+    fs::write(wt.join(".zshrc"), "v1\n").unwrap();
+    status::track_path(&runner, ".zshrc").unwrap();
+    commit::commit_message(&runner, "first local commit", "").unwrap();
+
+    // Without remote, all commits are unpushed.
+    let before_push = commit::list_commits(&runner, 50).unwrap();
+    assert_eq!(before_push.len(), 1);
+    assert!(!before_push[0].is_pushed);
+
+    // Push to origin so upstream tracking is established.
+    remote::add_origin(&runner, remote_bare.to_str().unwrap()).unwrap();
+    remote::push(&runner).unwrap();
+
+    let after_push = commit::list_commits(&runner, 50).unwrap();
+    assert_eq!(after_push.len(), 1);
+    assert!(after_push[0].is_pushed);
+
+    // Create a new unpushed commit ahead of origin.
+    fs::write(wt.join(".zshrc"), "v2\n").unwrap();
+    status::track_path(&runner, ".zshrc").unwrap();
+    commit::commit_message(&runner, "unpushed commit", "").unwrap();
+
+    let mixed = commit::list_commits(&runner, 50).unwrap();
+    assert_eq!(mixed.len(), 2);
+    assert!(!mixed[0].is_pushed);
+    assert!(mixed[1].is_pushed);
+
+    // Verify the Commits panel renders unpushed hash in Red and pushed hash in Yellow.
+    let mut app = App::new(
+        ResolvedRepo {
+            name: "home".into(),
+            work_tree: wt.clone(),
+            bare_repo: bare.clone(),
+        },
+        true,
+    );
+    app.active_panel = Panel::FileManager;
+    let mut terminal = Terminal::new(TestBackend::new(120, 36)).unwrap();
+    terminal.draw(|frame| ui::render(frame, &mut app)).unwrap();
+
+    let area = app.layout.commits_list;
+    let buf = terminal.backend().buffer();
+    assert_eq!(buf[(area.x + 1, area.y)].fg, ratatui::style::Color::Red);
+    assert_eq!(
+        buf[(area.x + 1, area.y + 1)].fg,
+        ratatui::style::Color::Yellow
+    );
+
+    // On a new local branch without upstream yet, commits already on remote stay pushed
+    // while new local commits are unpushed.
+    branch::create_branch(&runner, "local-experiment").unwrap();
+    fs::write(wt.join(".zshrc"), "v3\n").unwrap();
+    status::track_path(&runner, ".zshrc").unwrap();
+    commit::commit_message(&runner, "branch local commit", "").unwrap();
+
+    let no_upstream = commit::list_commits(&runner, 50).unwrap();
+    assert_eq!(no_upstream.len(), 3);
+    assert!(!no_upstream[0].is_pushed);
+    assert!(!no_upstream[1].is_pushed);
+    assert!(no_upstream[2].is_pushed);
+}

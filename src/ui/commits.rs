@@ -59,9 +59,12 @@ pub fn render(frame: &mut Frame, app: &mut App, area: Rect, active: bool) {
     let items: Vec<ListItem> = app
         .commits
         .iter()
-        .enumerate()
-        .map(|(i, c)| {
-            let hash_color = if i == 0 { ACCENT_AMBER } else { FG_TEXT };
+        .map(|c| {
+            let hash_color = if c.is_pushed {
+                ACCENT_AMBER
+            } else {
+                ACCENT_RED
+            };
             let mut spans = vec![
                 Span::raw(" "),
                 Span::styled(

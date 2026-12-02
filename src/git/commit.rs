@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use anyhow::{Context, Result, bail};
 
 use crate::git::GitRunner;
@@ -15,6 +17,7 @@ pub struct CommitEntry {
     pub short_hash: String,
     pub author_initials: String,
     pub subject: String,
+    pub is_pushed: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -65,7 +68,44 @@ pub(crate) fn list_commits_with_state(
         return Ok(Vec::new());
     }
 
-    Ok(build_lazygit_graph(&out.stdout))
+    let mut entries = build_lazygit_graph(&out.stdout);
+    if let Some(unpushed) = unpushed_commit_hashes(runner, &limit_str) {
+        for entry in &mut entries {
+            entry.is_pushed = !unpushed.contains(&entry.hash);
+        }
+    }
+    Ok(entries)
+}
+
+fn unpushed_commit_hashes(runner: &GitRunner, limit_str: &str) -> Option<HashSet<String>> {
+    // Prefer the current branch's upstream (@{u}); fall back to commits not on any remote branch.
+    let out = runner
+        .run_bare_raw(&["rev-list", "--topo-order", "-n", limit_str, "@{u}..HEAD"])
+        .ok()
+        .filter(|o| o.success())
+        .or_else(|| {
+            runner
+                .run_bare_raw(&[
+                    "rev-list",
+                    "--topo-order",
+                    "-n",
+                    limit_str,
+                    "HEAD",
+                    "--not",
+                    "--remotes",
+                ])
+                .ok()
+                .filter(|o| o.success())
+        })?;
+
+    Some(
+        out.stdout
+            .lines()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(ToString::to_string)
+            .collect(),
+    )
 }
 
 /// Build a compact 1-line-per-commit colored Unicode graph similar to Lazygit (`○`, `○─┐`, `│ ○`, `├─┘`).
@@ -307,6 +347,7 @@ pub fn build_lazygit_graph(raw: &str) -> Vec<CommitEntry> {
             short_hash: rc.short_hash,
             author_initials: author_to_initials(&rc.author),
             subject: rc.subject,
+            is_pushed: false,
         });
     }
 
