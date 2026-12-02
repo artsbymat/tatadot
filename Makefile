@@ -1,6 +1,7 @@
 BINARY := tatadot
 PREFIX ?= $(HOME)/.local
 BINDIR ?= $(PREFIX)/bin
+NATIVE_RUSTFLAGS := $(strip $(RUSTFLAGS) -C target-cpu=native)
 
 .PHONY: help build install install-dev uninstall test lint check clean
 
@@ -9,11 +10,12 @@ help: ## Show available targets
 	@echo ""
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-14s\033[0m %s\n", $$1, $$2}'
 
-build: ## Build release binary
-	cargo build --release
+build: ## Build release binary optimized for this device's CPU
+	RUSTFLAGS="$(NATIVE_RUSTFLAGS)" cargo build --release --locked
 
-install: build ## Build release and install binary into PATH ($(BINDIR))
-	install -Dm755 target/release/$(BINARY) "$(BINDIR)/$(BINARY)"
+install: build ## Build native release and install binary into PATH ($(BINDIR))
+	install -d "$(BINDIR)"
+	install -m755 target/release/$(BINARY) "$(BINDIR)/$(BINARY)"
 	@echo "Installed $(BINARY) -> $(BINDIR)/$(BINARY)"
 	@case ":$$PATH:" in \
 		*":$(BINDIR):"*) ;; \
@@ -21,8 +23,9 @@ install: build ## Build release and install binary into PATH ($(BINDIR))
 	esac
 
 install-dev: ## Build debug binary (faster) and install into $(BINDIR)
-	cargo build
-	install -Dm755 target/debug/$(BINARY) "$(BINDIR)/$(BINARY)"
+	cargo build --locked
+	install -d "$(BINDIR)"
+	install -m755 target/debug/$(BINARY) "$(BINDIR)/$(BINARY)"
 	@echo "Installed debug $(BINARY) -> $(BINDIR)/$(BINARY)"
 
 uninstall: ## Remove installed binary from $(BINDIR)
