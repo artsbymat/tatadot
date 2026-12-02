@@ -21,7 +21,12 @@ pub fn render(frame: &mut Frame, app: &mut App, area: Rect, active: bool) {
     let counter = list_counter(selected, app.commits.len());
     let t = &app.theme.commits;
 
-    let block = panel_block("[4]-Commits".to_string(), Some(counter), active, &app.theme);
+    let title = if app.cherry_pick_commits.is_empty() {
+        "[4]-Commits".to_string()
+    } else {
+        format!("[4]-Commits ({} cherry-pick)", app.cherry_pick_commits.len())
+    };
+    let block = panel_block(title, Some(counter), active, &app.theme);
     let inner = block.inner(area);
     frame.render_widget(block, area);
     app.layout.commits_list = inner;
@@ -45,17 +50,22 @@ pub fn render(frame: &mut Frame, app: &mut App, area: Rect, active: bool) {
         .commits
         .iter()
         .map(|c| {
-            let hash_color = if c.is_pushed {
-                t.hash_pushed
+            let is_picked = app
+                .cherry_pick_commits
+                .iter()
+                .any(|item| item.hash == c.hash);
+            let hash_style = if is_picked {
+                Style::default()
+                    .fg(t.cherry_pick)
+                    .add_modifier(Modifier::BOLD)
+            } else if c.is_pushed {
+                Style::default().fg(t.hash_pushed)
             } else {
-                t.hash_unpushed
+                Style::default().fg(t.hash_unpushed)
             };
             let mut spans = vec![
                 Span::raw(" "),
-                Span::styled(
-                    format!("{:<7}", c.short_hash),
-                    Style::default().fg(hash_color),
-                ),
+                Span::styled(format!("{:<7}", c.short_hash), hash_style),
                 Span::raw(" "),
                 Span::styled(
                     format!("{:<2}", c.author_initials),

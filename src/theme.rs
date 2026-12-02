@@ -288,6 +288,7 @@ impl ThemeConfig {
             commits: CommitsTheme {
                 hash_pushed: c(self.commits.hash_pushed, yellow),
                 hash_unpushed: c(self.commits.hash_unpushed, red),
+                cherry_pick: c(self.commits.cherry_pick, cyan),
                 subject: c(self.commits.subject, fg),
                 empty_title: c(self.commits.empty_title, yellow),
                 empty_hint: c(self.commits.empty_hint, muted),
@@ -501,6 +502,8 @@ pub struct CommitsThemeConfig {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hash_unpushed: Option<ThemeColor>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cherry_pick: Option<ThemeColor>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub subject: Option<ThemeColor>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub empty_title: Option<ThemeColor>,
@@ -713,6 +716,7 @@ pub struct BranchesTheme {
 pub struct CommitsTheme {
     pub hash_pushed: Color,
     pub hash_unpushed: Color,
+    pub cherry_pick: Color,
     pub subject: Color,
     pub empty_title: Color,
     pub empty_hint: Color,

@@ -221,7 +221,7 @@ magenta = "magenta"
 # current, other, hook_badge, upstream, sync_clean, sync_ahead, sync_behind, empty
 
 [ui.theme.commits]
-# hash_pushed, hash_unpushed, subject, empty_title, empty_hint,
+# hash_pushed, hash_unpushed, cherry_pick, subject, empty_title, empty_hint,
 # graph = ["#f38ba8", "#f9e2af", "#89dceb", "#a6e3a1", "#cba6f7", "#89b4fa"],
 # authors = ["#f38ba8", "#f9e2af", "#89dceb", "#cba6f7", "#a6e3a1"]
 
@@ -269,10 +269,12 @@ Supported key names:
 
 [ui.keybinds.branches]
 # checkout = ["space", "enter"], new = "n", rename = "r",
-# delete = "d", force_delete = "D", merge = "M"
+# delete = "d", force_delete = "D", merge = "M", rebase = "b"
 
 [ui.keybinds.commits]
-# inspect_diff = "enter", checkout = "space", copy_hash = "y", revert = "t", drop = "d"
+# inspect_diff = "enter", checkout = "space", copy_hash = "y",
+# cherry_pick_copy = "c", cherry_pick_paste = "v", cherry_pick_clear = "esc",
+# rebase_interactive = "i", revert = "t", drop = "d"
 
 [ui.keybinds.diff]
 # back = "esc", half_page_down = "ctrl+d", half_page_up = "ctrl+u",
@@ -372,9 +374,11 @@ In Stash Manager, use `Space` to apply and keep a stash, `g` to pop it, `d` to d
 | Branches | `Enter`, `Space`                                | Check out the selected branch.                                                                                                                                          |
 | Branches | `n`, `r`                                        | Create and switch to a branch from HEAD, or rename the selected branch.                                                                                                 |
 | Branches | `d`, `D`                                        | Delete a branch, or force-delete it even if it has unmerged commits.                                                                                                    |
-| Branches | `M`                                             | Merge the selected branch into the current branch.                                                                                                                      |
+| Branches | `M`, `b`                                        | Merge the selected branch into HEAD, or rebase the current branch onto the selected branch (aborts cleanly on conflict).                                                |
 | Commits  | `Enter`, `y`                                    | Focus the commit diff or copy its hash.                                                                                                                                 |
 | Commits  | `Space`                                         | Check out the selected commit in detached HEAD. Use Branches to return to a branch.                                                                                     |
+| Commits  | `c`, `v`, `Esc`                                 | Copy/toggle commit(s) for cherry-pick, apply copied commit(s) onto the current branch (aborts cleanly on conflict), or clear the selection.                             |
+| Commits  | `i`                                             | Start an interactive rebase (`git rebase -i`) from the selected commit in `$EDITOR`.                                                                                    |
 | Commits  | `t`, `d`                                        | Revert with a new commit, or drop the selected commit by rewriting history. The initial commit cannot be dropped. Prefer revert for undoing changes on a shared branch. |
 | Diff     | `j`/`k`, `Ctrl+D`/`Ctrl+U`, `PageDown`/`PageUp` | Scroll vertically by a line or a larger step.                                                                                                                           |
 | Diff     | `h`/`l`, `g`/`G`, `Esc`                         | Scroll horizontally, jump to the top or bottom, or return to the previous panel.                                                                                        |

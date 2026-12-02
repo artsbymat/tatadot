@@ -1,4 +1,4 @@
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
 
 use crate::git::GitRunner;
 
@@ -144,6 +144,25 @@ pub fn merge_branch(runner: &GitRunner, name: &str) -> Result<String> {
     runner
         .run(&["merge", "--no-edit", name])
         .with_context(|| format!("Failed to merge branch '{name}'"))
+}
+
+/// Rebase the current branch onto `target` via `git rebase <target>`.
+/// Automatically aborts on conflict so the work-tree stays clean.
+pub fn rebase_branch(runner: &GitRunner, target: &str) -> Result<String> {
+    let out = runner.run_raw(&["rebase", target])?;
+    if !out.success() {
+        if runner.bare_repo.join("rebase-merge").exists()
+            || runner.bare_repo.join("rebase-apply").exists()
+        {
+            let _ = runner.run_raw(&["rebase", "--abort"]);
+            bail!(
+                "Merge conflict while rebasing onto '{target}' — rebase was aborted cleanly.\n\n{}",
+                out.combined_error()
+            );
+        }
+        bail!("{}", out.combined_error());
+    }
+    Ok(format!("Rebased onto '{target}'"))
 }
 
 #[cfg(test)]

@@ -1785,3 +1785,141 @@ fn init_and_remove_store_repos_separately_without_modifying_config_toml() {
     assert_eq!(fs::read_to_string(&cfg_path).unwrap(), user_config);
     assert!(!fs::read_to_string(&repos_path).unwrap().contains("home-dot"));
 }
+
+#[test]
+fn cherry_pick_and_rebase_work_across_branches_and_abort_cleanly_on_conflict() {
+    let dir = tempdir().unwrap();
+    let wt = canonicalize_path(dir.path()).unwrap().join("home");
+    let bare = wt.join(".dotfiles");
+    let cfg = dir.path().join("config.toml");
+    fs::create_dir_all(&wt).unwrap();
+
+    let init = Command::new(bin())
+        .args([
+            "-r",
+            ".dotfiles",
+            "-b",
+            "base-dev",
+            "-n",
+            "Rahmat",
+            "-e",
+            "r@example.com",
+        ])
+        .arg(&wt)
+        .env("TATADOT_CONFIG", &cfg)
+        .output()
+        .unwrap();
+    assert!(init.status.success());
+
+    let runner = GitRunner::new(bare.clone(), wt.clone());
+    fs::write(wt.join("shared.conf"), "base\n").unwrap();
+    status::track_path(&runner, "shared.conf").unwrap();
+    commit::commit_message(&runner, "root commit", "").unwrap();
+
+    // Branch `feature` adds a non-conflicting file and a conflicting edit.
+    branch::create_branch(&runner, "feature").unwrap();
+    fs::write(wt.join("extra.conf"), "from feature\n").unwrap();
+    status::track_path(&runner, "extra.conf").unwrap();
+    commit::commit_message(&runner, "add extra.conf", "").unwrap();
+
+    fs::write(wt.join("shared.conf"), "feature edit\n").unwrap();
+    status::track_path(&runner, "shared.conf").unwrap();
+    commit::commit_message(&runner, "edit shared on feature", "").unwrap();
+
+    // Switch back to `base-dev` and add a separate commit so branches diverge.
+    branch::checkout_branch(&runner, "base-dev").unwrap();
+    fs::write(wt.join("base.conf"), "only on base\n").unwrap();
+    status::track_path(&runner, "base.conf").unwrap();
+    commit::commit_message(&runner, "add base.conf", "").unwrap();
+
+    let mut app = App::new(
+        ResolvedRepo {
+            name: "home".into(),
+            work_tree: wt.clone(),
+            bare_repo: bare.clone(),
+        },
+        true,
+    );
+
+    // 1. Rebase `base-dev` onto `feature` via [3]-Branches 'b' (no conflict on different files,
+    //    `feature` edited shared.conf, `base-dev` added base.conf).
+    app.active_panel = Panel::Branches;
+    app.branch_selected = app
+        .branches
+        .iter()
+        .position(|b| b.name == "feature")
+        .unwrap();
+    app.handle_key(KeyEvent::new(KeyCode::Char('b'), KeyModifiers::NONE));
+    assert!(matches!(
+        app.modal,
+        Some(ModalState::Confirm {
+            action: ConfirmAction::RebaseBranch(ref name),
+            ..
+        }) if name == "feature"
+    ));
+    app.handle_key(KeyEvent::new(KeyCode::Char('y'), KeyModifiers::NONE));
+    assert!(app.modal.is_none());
+    assert_eq!(read_normalized(&wt.join("extra.conf")), "from feature\n");
+    assert_eq!(read_normalized(&wt.join("base.conf")), "only on base\n");
+    assert_eq!(app.commits[0].subject, "add base.conf");
+
+    // 2. Cherry-pick `add base.conf` from `base-dev` onto a fresh branch `cherry-target`.
+    app.active_panel = Panel::Commits;
+    app.commit_selected = 0;
+    app.handle_key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::NONE));
+    assert_eq!(app.cherry_pick_commits.len(), 1);
+
+    // Verify interactive rebase ('i') triggers ExternalRequest::RebaseInteractive.
+    app.handle_key(KeyEvent::new(KeyCode::Char('i'), KeyModifiers::NONE));
+    assert!(matches!(
+        app.pending_external.take(),
+        Some(tatadot::app::ExternalRequest::RebaseInteractive(ref base)) if !base.is_empty()
+    ));
+
+    // Switch to `feature` and paste copied commit with 'v'.
+    branch::checkout_branch(&runner, "feature").unwrap();
+    app.refresh_all();
+    assert!(!wt.join("base.conf").exists());
+    app.active_panel = Panel::Commits;
+    app.handle_key(KeyEvent::new(KeyCode::Char('v'), KeyModifiers::NONE));
+    assert!(matches!(
+        app.modal,
+        Some(ModalState::Confirm {
+            action: ConfirmAction::CherryPick(ref hashes),
+            ..
+        }) if hashes.len() == 1
+    ));
+    app.handle_key(KeyEvent::new(KeyCode::Char('y'), KeyModifiers::NONE));
+    assert!(app.modal.is_none());
+    assert!(app.cherry_pick_commits.is_empty());
+    assert_eq!(read_normalized(&wt.join("base.conf")), "only on base\n");
+
+    // 3. Verify conflict during both rebase and cherry-pick aborts cleanly.
+    branch::checkout_branch(&runner, "base-dev").unwrap();
+    fs::write(wt.join("shared.conf"), "conflict from base-dev\n").unwrap();
+    status::track_path(&runner, "shared.conf").unwrap();
+    commit::commit_message(&runner, "conflict base-dev", "").unwrap();
+
+    branch::checkout_branch(&runner, "feature").unwrap();
+    fs::write(wt.join("shared.conf"), "conflict from feature\n").unwrap();
+    status::track_path(&runner, "shared.conf").unwrap();
+    commit::commit_message(&runner, "conflict feature", "").unwrap();
+
+    let rebase_err = branch::rebase_branch(&runner, "base-dev").unwrap_err();
+    assert!(rebase_err.to_string().contains("aborted cleanly"));
+    assert!(!bare.join("rebase-merge").exists());
+    assert!(!bare.join("rebase-apply").exists());
+    assert_eq!(
+        read_normalized(&wt.join("shared.conf")),
+        "conflict from feature\n"
+    );
+
+    let base_head = git_in(&bare, &wt, &["rev-parse", "base-dev"]);
+    let cp_err = commit::cherry_pick_commits(&runner, &[base_head]).unwrap_err();
+    assert!(cp_err.to_string().contains("aborted cleanly"));
+    assert!(!bare.join("CHERRY_PICK_HEAD").exists());
+    assert_eq!(
+        read_normalized(&wt.join("shared.conf")),
+        "conflict from feature\n"
+    );
+}

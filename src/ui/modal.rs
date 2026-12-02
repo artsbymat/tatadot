@@ -753,8 +753,19 @@ fn render_help(frame: &mut Frame, t: &ModalTheme, kb: &Keybinds, area: Rect) {
             format!("{} / {}", kb.branches.delete.primary(), kb.branches.force_delete.primary()),
             "Delete / Force delete branch",
         ),
-        help_row(kb.branches.merge.primary(), "Merge branch into HEAD"),
-        help_row(kb.commits.inspect_diff.primary(), "Focus [5] Diff viewer"),
+        help_row(
+            format!("{} / {}", kb.branches.merge.primary(), kb.branches.rebase.primary()),
+            "Merge / Rebase branch",
+        ),
+        help_row(
+            format!(
+                "{} / {}",
+                kb.commits.cherry_pick_copy.primary(),
+                kb.commits.cherry_pick_paste.primary()
+            ),
+            "Cherry-pick copy / paste",
+        ),
+        help_row(kb.commits.rebase_interactive.primary(), "Interactive rebase ($EDITOR)"),
         help_row(
             format!(
                 "{} / {} / {}",

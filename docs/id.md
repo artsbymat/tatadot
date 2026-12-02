@@ -221,7 +221,7 @@ magenta = "magenta"
 # current, other, hook_badge, upstream, sync_clean, sync_ahead, sync_behind, empty
 
 [ui.theme.commits]
-# hash_pushed, hash_unpushed, subject, empty_title, empty_hint,
+# hash_pushed, hash_unpushed, cherry_pick, subject, empty_title, empty_hint,
 # graph = ["#f38ba8", "#f9e2af", "#89dceb", "#a6e3a1", "#cba6f7", "#89b4fa"],
 # authors = ["#f38ba8", "#f9e2af", "#89dceb", "#cba6f7", "#a6e3a1"]
 
@@ -269,10 +269,12 @@ Format tombol yang didukung:
 
 [ui.keybinds.branches]
 # checkout = ["space", "enter"], new = "n", rename = "r",
-# delete = "d", force_delete = "D", merge = "M"
+# delete = "d", force_delete = "D", merge = "M", rebase = "b"
 
 [ui.keybinds.commits]
-# inspect_diff = "enter", checkout = "space", copy_hash = "y", revert = "t", drop = "d"
+# inspect_diff = "enter", checkout = "space", copy_hash = "y",
+# cherry_pick_copy = "c", cherry_pick_paste = "v", cherry_pick_clear = "esc",
+# rebase_interactive = "i", revert = "t", drop = "d"
 
 [ui.keybinds.diff]
 # back = "esc", half_page_down = "ctrl+d", half_page_up = "ctrl+u",
@@ -372,9 +374,11 @@ Di Stash Manager, tekan `Space` untuk menerapkan stash sambil menyimpannya, `g` 
 | Branches | `Enter`, `Space`                                | Checkout branch yang dipilih.                                                                                                                                                           |
 | Branches | `n`, `r`                                        | Buat dan pindah ke branch dari HEAD, atau ganti nama branch yang dipilih.                                                                                                               |
 | Branches | `d`, `D`                                        | Hapus branch, atau hapus paksa meski ada commit yang belum digabung.                                                                                                                    |
-| Branches | `M`                                             | Gabungkan branch yang dipilih ke branch aktif.                                                                                                                                          |
+| Branches | `M`, `b`                                        | Gabungkan branch yang dipilih ke HEAD, atau rebase branch aktif ke branch yang dipilih (otomatis abort jika konflik).                                                                   |
 | Commits  | `Enter`, `y`                                    | Fokus ke diff commit atau salin hash commit.                                                                                                                                            |
 | Commits  | `Space`                                         | Checkout commit yang dipilih dalam keadaan detached HEAD. Gunakan Branches untuk kembali ke branch.                                                                                     |
+| Commits  | `c`, `v`, `Esc`                                 | Pilih/toggle commit untuk cherry-pick, terapkan commit terpilih ke branch aktif (otomatis abort jika konflik), atau bersihkan pilihan.                                                  |
+| Commits  | `i`                                             | Mulai interactive rebase (`git rebase -i`) mulai dari commit terpilih di `$EDITOR`.                                                                                                     |
 | Commits  | `t`, `d`                                        | Revert dengan membuat commit baru, atau drop commit dengan menulis ulang riwayat. Commit pertama tidak bisa di-drop. Gunakan revert jika ingin membatalkan perubahan di branch bersama. |
 | Diff     | `j`/`k`, `Ctrl+D`/`Ctrl+U`, `PageDown`/`PageUp` | Gulir vertikal per baris atau beberapa baris sekaligus.                                                                                                                                 |
 | Diff     | `h`/`l`, `g`/`G`, `Esc`                         | Gulir horizontal, lompat ke awal atau akhir, atau kembali ke panel sebelumnya.                                                                                                          |

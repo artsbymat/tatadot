@@ -471,6 +471,34 @@ pub fn drop_commit(runner: &GitRunner, hash: &str) -> Result<()> {
     Ok(())
 }
 
+/// Apply one or more commits onto HEAD via `git cherry-pick`.
+/// Automatically aborts on conflict so the work-tree stays clean.
+pub fn cherry_pick_commits(runner: &GitRunner, hashes: &[String]) -> Result<String> {
+    if hashes.is_empty() {
+        bail!("No commits selected for cherry-pick.");
+    }
+    let mut args = vec!["cherry-pick"];
+    args.extend(hashes.iter().map(String::as_str));
+    let out = runner.run_raw(&args)?;
+    if !out.success() {
+        if runner.bare_repo.join("CHERRY_PICK_HEAD").exists()
+            || runner.bare_repo.join("sequencer").exists()
+        {
+            let _ = runner.run_raw(&["cherry-pick", "--abort"]);
+            bail!(
+                "Merge conflict while cherry-picking — cherry-pick was aborted cleanly.\n\n{}",
+                out.combined_error()
+            );
+        }
+        bail!("{}", out.combined_error());
+    }
+    Ok(if hashes.len() == 1 {
+        "Cherry-picked 1 commit".to_string()
+    } else {
+        format!("Cherry-picked {} commits", hashes.len())
+    })
+}
+
 pub fn list_stashes(runner: &GitRunner) -> Result<Vec<StashEntry>> {
     let out = runner.run_raw(&["stash", "list", "--format=%gd%x1f%gs"])?;
     if !out.success() {

@@ -98,3 +98,31 @@ pub fn commit_in_editor<B: std::io::Write>(
         Ok(())
     })
 }
+
+pub fn rebase_interactive_in_editor<B: std::io::Write>(
+    terminal: &mut Terminal<CrosstermBackend<B>>,
+    runner: &GitRunner,
+    base_arg: &str,
+) -> Result<()> {
+    with_suspended_tui(terminal, || {
+        let status = Command::new("git")
+            .arg("--git-dir")
+            .arg(&runner.bare_repo)
+            .arg("--work-tree")
+            .arg(&runner.work_tree)
+            .args(["rebase", "-i", base_arg])
+            .current_dir(&runner.work_tree)
+            .status()
+            .context("Failed to execute `git rebase -i` in $EDITOR")?;
+        if !status.success() {
+            if runner.bare_repo.join("rebase-merge").exists()
+                || runner.bare_repo.join("rebase-apply").exists()
+            {
+                let _ = runner.run_raw(&["rebase", "--abort"]);
+                bail!("Interactive rebase conflicted or failed — rebase was aborted cleanly.");
+            }
+            bail!("git rebase -i cancelled or failed (status {status})");
+        }
+        Ok(())
+    })
+}

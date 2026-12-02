@@ -374,11 +374,16 @@ impl KeybindsConfig {
                 delete: b(&self.branches.delete, &["d"]),
                 force_delete: b(&self.branches.force_delete, &["D"]),
                 merge: b(&self.branches.merge, &["M"]),
+                rebase: b(&self.branches.rebase, &["b"]),
             },
             commits: CommitsKeybinds {
                 inspect_diff: b(&self.commits.inspect_diff, &["enter"]),
                 checkout: b(&self.commits.checkout, &["space"]),
                 copy_hash: b(&self.commits.copy_hash, &["y"]),
+                cherry_pick_copy: b(&self.commits.cherry_pick_copy, &["c"]),
+                cherry_pick_paste: b(&self.commits.cherry_pick_paste, &["v"]),
+                cherry_pick_clear: b(&self.commits.cherry_pick_clear, &["esc"]),
+                rebase_interactive: b(&self.commits.rebase_interactive, &["i"]),
                 revert: b(&self.commits.revert, &["t"]),
                 drop: b(&self.commits.drop, &["d"]),
             },
@@ -557,6 +562,8 @@ pub struct BranchesKeybindsConfig {
     pub force_delete: Option<KeyBinding>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub merge: Option<KeyBinding>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rebase: Option<KeyBinding>,
 }
 
 impl BranchesKeybindsConfig {
@@ -573,6 +580,14 @@ pub struct CommitsKeybindsConfig {
     pub checkout: Option<KeyBinding>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub copy_hash: Option<KeyBinding>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cherry_pick_copy: Option<KeyBinding>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cherry_pick_paste: Option<KeyBinding>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cherry_pick_clear: Option<KeyBinding>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rebase_interactive: Option<KeyBinding>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub revert: Option<KeyBinding>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -742,6 +757,7 @@ pub struct BranchesKeybinds {
     pub delete: KeyBinding,
     pub force_delete: KeyBinding,
     pub merge: KeyBinding,
+    pub rebase: KeyBinding,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -749,6 +765,10 @@ pub struct CommitsKeybinds {
     pub inspect_diff: KeyBinding,
     pub checkout: KeyBinding,
     pub copy_hash: KeyBinding,
+    pub cherry_pick_copy: KeyBinding,
+    pub cherry_pick_paste: KeyBinding,
+    pub cherry_pick_clear: KeyBinding,
+    pub rebase_interactive: KeyBinding,
     pub revert: KeyBinding,
     pub drop: KeyBinding,
 }

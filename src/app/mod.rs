@@ -115,10 +115,19 @@ pub enum ConfirmAction {
     AmendLastCommit,
     DeleteBranch { name: String, force: bool },
     MergeBranch(String),
+    RebaseBranch(String),
     CheckoutCommit { hash: String, short: String },
+    CherryPick(Vec<String>),
     RevertCommit { hash: String, short: String },
     DropCommit { hash: String, short: String },
     DropStash(String),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CherryPickItem {
+    pub hash: String,
+    pub short_hash: String,
+    pub subject: String,
 }
 
 #[derive(Debug, Clone)]
@@ -175,6 +184,7 @@ pub struct Toast {
 pub enum ExternalRequest {
     EditFile(PathBuf),
     CommitInEditor,
+    RebaseInteractive(String),
     SearchFiles,
 }
 
@@ -216,6 +226,7 @@ pub struct App {
     pub commits: Vec<CommitEntry>,
     pub commit_selected: usize,
     pub commit_limit: usize,
+    pub cherry_pick_commits: Vec<CherryPickItem>,
 
     pub stashes: Vec<StashEntry>,
 
@@ -277,6 +288,7 @@ impl App {
             commits: Vec::new(),
             commit_selected: 0,
             commit_limit: COMMIT_PAGE_SIZE,
+            cherry_pick_commits: Vec::new(),
             stashes: Vec::new(),
             diff: DiffContent::default(),
             diff_scroll_y: 0,
@@ -1333,6 +1345,29 @@ impl App {
                 is_warning: false,
                 action: ConfirmAction::MergeBranch(br.name),
             });
+        } else if br.rebase.matches(key) {
+            let Some(br) = self.branches.get(self.branch_selected).cloned() else {
+                return;
+            };
+            if br.is_current {
+                self.set_toast("Cannot rebase a branch onto itself", true);
+                return;
+            }
+            if self.is_unborn {
+                self.set_toast("Cannot rebase an unborn branch with 0 commits", true);
+                return;
+            }
+            self.modal = Some(ModalState::Confirm {
+                title: "Rebase Branch (b)".to_string(),
+                question: format!("Rebase '{}' onto '{}'?", self.current_branch, br.name),
+                command_preview: format!("git rebase {}", br.name),
+                note: format!(
+                    "WARNING: Rewrites history on '{}'. Aborts cleanly on conflict.",
+                    self.current_branch
+                ),
+                is_warning: true,
+                action: ConfirmAction::RebaseBranch(br.name),
+            });
         }
     }
 
@@ -1397,6 +1432,93 @@ impl App {
                     self.set_toast(format!("Hash: {}", c.hash), false);
                 }
             }
+        } else if cm.cherry_pick_copy.matches(key) {
+            let Some(c) = self.selected_commit().cloned() else {
+                return;
+            };
+            if let Some(pos) = self
+                .cherry_pick_commits
+                .iter()
+                .position(|item| item.hash == c.hash)
+            {
+                self.cherry_pick_commits.remove(pos);
+                self.set_toast(
+                    format!(
+                        "Removed {} from cherry-pick ({} selected)",
+                        c.short_hash,
+                        self.cherry_pick_commits.len()
+                    ),
+                    false,
+                );
+            } else {
+                self.cherry_pick_commits.push(CherryPickItem {
+                    hash: c.hash,
+                    short_hash: c.short_hash.clone(),
+                    subject: c.subject,
+                });
+                let paste_key = self.keybinds.commits.cherry_pick_paste.primary();
+                self.set_toast(
+                    format!(
+                        "Copied {} for cherry-pick ({} selected — switch branch and press '{paste_key}')",
+                        c.short_hash,
+                        self.cherry_pick_commits.len()
+                    ),
+                    false,
+                );
+            }
+        } else if cm.cherry_pick_paste.matches(key) {
+            if self.cherry_pick_commits.is_empty() {
+                let copy_key = self.keybinds.commits.cherry_pick_copy.primary();
+                self.set_toast(
+                    format!("No commits copied for cherry-pick (press '{copy_key}' on a commit first)"),
+                    true,
+                );
+                return;
+            }
+            let hashes: Vec<String> = self
+                .cherry_pick_commits
+                .iter()
+                .map(|item| item.hash.clone())
+                .collect();
+            let shorts: Vec<&str> = self
+                .cherry_pick_commits
+                .iter()
+                .map(|item| item.short_hash.as_str())
+                .collect();
+            let question = if self.cherry_pick_commits.len() == 1 {
+                let only = &self.cherry_pick_commits[0];
+                format!(
+                    "Cherry-pick {} ({}) onto '{}'?",
+                    only.short_hash, only.subject, self.current_branch
+                )
+            } else {
+                format!(
+                    "Cherry-pick {} commit(s) onto '{}'?",
+                    self.cherry_pick_commits.len(),
+                    self.current_branch
+                )
+            };
+            self.modal = Some(ModalState::Confirm {
+                title: "Cherry-pick Commit(s)".to_string(),
+                question,
+                command_preview: format!("git cherry-pick {}", shorts.join(" ")),
+                note: "Applies the copied commit(s) onto HEAD. Aborts cleanly on conflict."
+                    .to_string(),
+                is_warning: false,
+                action: ConfirmAction::CherryPick(hashes),
+            });
+        } else if cm.cherry_pick_clear.matches(key) {
+            if !self.cherry_pick_commits.is_empty() {
+                self.cherry_pick_commits.clear();
+                self.set_toast("Cleared cherry-pick selection", false);
+            }
+        } else if cm.rebase_interactive.matches(key) {
+            let Some(c) = self.selected_commit().cloned() else {
+                return;
+            };
+            let base = commit::commit_first_parent(&self.runner, &c.hash)
+                .unwrap_or_else(|| "--root".to_string());
+            self.pending_external = Some(ExternalRequest::RebaseInteractive(base));
         } else if cm.revert.matches(key) {
             let Some(c) = self.selected_commit().cloned() else {
                 return;
@@ -1823,6 +1945,27 @@ impl App {
                 }
                 Err(e) => self.show_error("Merge Error", e.to_string()),
             },
+            ConfirmAction::RebaseBranch(name) => {
+                match branch::rebase_branch(&self.runner, &name) {
+                    Ok(msg) => {
+                        self.diff_source = DiffSource::Commits;
+                        self.refresh_all();
+                        self.set_toast(msg, false);
+                    }
+                    Err(e) => self.show_error("Rebase Error", e.to_string()),
+                }
+            }
+            ConfirmAction::CherryPick(hashes) => {
+                match commit::cherry_pick_commits(&self.runner, &hashes) {
+                    Ok(msg) => {
+                        self.cherry_pick_commits.clear();
+                        self.diff_source = DiffSource::Commits;
+                        self.refresh_all();
+                        self.set_toast(msg, false);
+                    }
+                    Err(e) => self.show_error("Cherry-pick Error", e.to_string()),
+                }
+            }
             ConfirmAction::CheckoutCommit { hash, short } => {
                 match commit::checkout_commit(&self.runner, &hash) {
                     Ok(()) => {
@@ -2054,6 +2197,9 @@ impl App {
                     ExternalRequest::EditFile(path) => editor::open_file_in_editor(terminal, &path),
                     ExternalRequest::CommitInEditor => {
                         editor::commit_in_editor(terminal, &self.runner)
+                    }
+                    ExternalRequest::RebaseInteractive(base) => {
+                        editor::rebase_interactive_in_editor(terminal, &self.runner, &base)
                     }
                     ExternalRequest::SearchFiles => {
                         let result = editor::with_suspended_tui(terminal, || {
