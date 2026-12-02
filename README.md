@@ -6,6 +6,8 @@ tatadot manages dotfiles with Git from a terminal. A bare repository stores Git 
 
 [English guide](docs/en.md) | [Panduan Bahasa Indonesia](docs/id.md)
 
+![tatadot screenshot](assets/screenshot.png)
+
 ## Install from GitHub Releases
 
 Prebuilt binaries are published for Linux (`x86_64`, `aarch64`), macOS (`x86_64`, `aarch64`), and Windows (`x86_64` `.zip`).

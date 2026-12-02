@@ -1,6 +1,6 @@
 [package]
 name = "tatadot"
-version = "0.2.1"
+version = "0.3.0"
 edition = "2024"
 description = "TUI & CLI dotfiles manager powered by Git Bare Repository"
 license = "MIT"
