@@ -311,13 +311,18 @@ fn clone_sets_origin_fetch_refspec_and_backs_up_conflicts() {
         ])
         .arg(&target_wt)
         .env("TATADOT_CONFIG", &clone_cfg)
+        .env("LC_ALL", "C")
         .output()
         .unwrap();
 
+    let clone_stderr = String::from_utf8_lossy(&out.stderr);
     assert!(
         out.status.success(),
-        "clone failed: {}",
-        String::from_utf8_lossy(&out.stderr)
+        "clone failed: {clone_stderr}"
+    );
+    assert!(
+        clone_stderr.contains("Cloning into bare repository"),
+        "expected git clone progress on stderr, got: {clone_stderr}"
     );
 
     // Remote files checked out into work-tree

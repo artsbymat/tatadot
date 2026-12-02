@@ -345,16 +345,22 @@ pub fn clone_bare_repo(opts: CloneOptions, config: &mut Config) -> Result<CloneS
         fs::create_dir_all(parent)?;
     }
 
-    let clone_out = Command::new("git")
-        .args(["clone", "--bare", &opts.url])
+    // Stream git clone progress directly to the terminal and allow interactive auth prompts.
+    let status = Command::new("git")
+        .args(["clone", "--bare", "--progress", &opts.url])
         .arg(&bare_repo)
-        .stdin(Stdio::null())
-        .output()
+        .stdin(Stdio::inherit())
+        .stdout(Stdio::inherit())
+        .stderr(Stdio::inherit())
+        .status()
         .context("Failed to execute `git clone --bare`")?;
-    if !clone_out.status.success() {
+    if !status.success() {
         bail!(
-            "git clone --bare failed: {}",
-            String::from_utf8_lossy(&clone_out.stderr).trim()
+            "git clone --bare failed ({})",
+            status.code().map_or_else(
+                || "terminated by signal".to_string(),
+                |code| format!("exit code {code}")
+            )
         );
     }
 
